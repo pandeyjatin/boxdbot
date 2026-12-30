@@ -17,6 +17,14 @@ import (
 // Open skips the test unless TEST_DATABASE_URL points at a Postgres server.
 func Open(t *testing.T) *store.Store {
 	t.Helper()
+	s, _ := OpenRaw(t)
+	return s
+}
+
+// OpenRaw also returns a way to run a statement on the database directly. It
+// replaces SCHEMA with the name of the test's schema.
+func OpenRaw(t *testing.T) (*store.Store, func(query string)) {
+	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("TEST_DATABASE_URL is not set, see README.md")
@@ -38,5 +46,15 @@ func Open(t *testing.T) *store.Store {
 			t.Error(err)
 		}
 	})
-	return s
+	return s, func(query string) {
+		t.Helper()
+		db, err := sql.Open("pgx", url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(strings.ReplaceAll(query, "SCHEMA", name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -15,100 +15,113 @@ type Pair struct {
 
 func (p Pair) Gap() float64 { return math.Abs(p.A - p.B) }
 
-type Affinity struct {
-	Score  float64 // 0 to 100
-	Shared int     // films both have seen
-	Rated  []Pair  // films both have rated
-}
-
-const (
-	weightRatings = 0.60
-	weightOverlap = 0.25
-	weightGenres  = 0.15
-	// Rating agreement counts half once this many films are rated by both.
-	halfConfidence = 10
-)
-
-// Compare scores how alike two libraries are. It blends how closely the two rate
-// the same films, how much they have seen in common, and how alike their genre
-// mixes are. With few shared ratings, agreement is pulled towards neutral so one
-// matching film does not read as a soulmate.
-func Compare(a, b []store.LibraryFilm) Affinity {
-	var r Affinity
-	if len(a) == 0 || len(b) == 0 {
-		return r
-	}
+// Compare lists what two libraries share: the number of films both have seen, and
+// the films both have rated.
+func Compare(a, b []store.LibraryFilm) (seen int, rated []Pair) {
 	mine := make(map[int64]store.LibraryFilm, len(a))
 	for _, f := range a {
 		mine[f.ID] = f
 	}
-	gap := 0.0
 	for _, f := range b {
 		m, ok := mine[f.ID]
 		if !ok {
 			continue
 		}
-		r.Shared++
+		seen++
 		if m.Rating > 0 && f.Rating > 0 {
-			p := Pair{f.Film, m.Rating, f.Rating}
-			r.Rated = append(r.Rated, p)
-			gap += p.Gap()
+			rated = append(rated, Pair{f.Film, m.Rating, f.Rating})
 		}
 	}
-	if r.Shared == 0 {
-		return r
-	}
-	r.Score = Score(r.Shared, len(r.Rated), gap, len(a), len(b), counts(a, genres), counts(b, genres))
-	return r
+	return seen, rated
 }
 
-// Score rates two libraries from 0 to 100, given how many films they share, how
-// many both rated and the total gap between those ratings, their sizes, and how
-// many films of each genre they hold.
-func Score(shared, rated int, gap float64, sizeA, sizeB int, genresA, genresB map[string]float64) float64 {
-	if shared == 0 {
-		return 0
-	}
-	agree := 0.5
-	if n := float64(rated); n > 0 {
-		conf := n / (n + halfConfidence)
-		// An average gap of two stars or more counts as no agreement.
-		agree = conf*math.Max(0, 1-gap/n/2) + (1-conf)*0.5
-	}
-	overlap := float64(shared) / math.Sqrt(float64(sizeA)*float64(sizeB))
-	score, weight := weightRatings*agree+weightOverlap*overlap, weightRatings+weightOverlap
-	if len(genresA) > 0 && len(genresB) > 0 {
-		score += weightGenres * cosine(genresA, genresB)
-		weight += weightGenres
-	}
-	return 100 * score / weight
+// Part is one ingredient of an affinity score.
+type Part struct {
+	Kind    string
+	Percent float64
 }
 
-func genres(f store.Film) []string { return f.Genres }
+type Affinity struct {
+	Percent float64
+	Parts   []Part // leaves out kinds there is no data for
+}
 
-func counts(lib []store.LibraryFilm, of func(store.Film) []string) map[string]float64 {
-	m := map[string]float64{}
-	for _, f := range lib {
-		for _, k := range of(f.Film) {
-			m[k]++
+// Films and directors tell people apart. Nearly everyone shares genres and
+// countries, so those only nudge the score.
+var weights = []struct {
+	kind   string
+	weight float64
+	narrow bool
+}{{"films", 0.6, true}, {"directors", 0.3, true}, {"genres", 0.05, false}, {"countries", 0.05, false}}
+
+const (
+	// What both watched lately counts double on top of all time, as in .fmbot.
+	recentWeight = 2
+	// Even close friends share a minority of films and directors, so half counts
+	// as a full match.
+	narrowScale = 2
+	// Films and directors count half when only this many are shared, so that one
+	// film in common does not read as a soulmate.
+	halfConfidence = 3
+)
+
+// Score rates how alike two tastes are, the same whichever way round. Both
+// come from one call of Store.Overlaps, made for me.
+func Score(me, them *store.Overlap) Affinity {
+	var a Affinity
+	if me == nil || them == nil || them.All["films"].Shared == 0 {
+		return a
+	}
+	// Someone who has been away is compared on all time alone.
+	recent := float64(recentWeight)
+	if me.Recent["films"].Items == 0 || them.Recent["films"].Items == 0 {
+		recent = 0
+	}
+	total := 0.0
+	for _, w := range weights {
+		mine := me.All[w.kind].Own + recent*me.Recent[w.kind].Own
+		theirs := them.All[w.kind].Own + recent*them.Recent[w.kind].Own
+		if mine == 0 || theirs == 0 {
+			continue
+		}
+		p := (them.All[w.kind].Both + recent*them.Recent[w.kind].Both) / math.Sqrt(mine*theirs)
+		if w.narrow {
+			n := float64(them.All[w.kind].Shared)
+			p = math.Min(1, p*narrowScale) * n / (n + halfConfidence)
+		}
+		p = 100 * math.Min(1, p)
+		a.Parts = append(a.Parts, Part{w.kind, p})
+		a.Percent += w.weight * p
+		total += w.weight
+	}
+	a.Percent /= total
+	return a
+}
+
+type Match struct {
+	Name string
+	A, B int // films each has
+}
+
+// Matches lists the names on both sides, most of A's first. It keeps the limit
+// that the two have most of between them, judged by whoever has fewer. It also
+// returns how many there were.
+func Matches(a, b []Tally, limit int) ([]Match, int) {
+	theirs := make(map[string]int, len(b))
+	for _, t := range b {
+		theirs[t.Name] = t.Count
+	}
+	var out []Match
+	for _, t := range a {
+		if n := theirs[t.Name]; n > 0 {
+			out = append(out, Match{t.Name, t.Count, n})
 		}
 	}
-	return m
-}
-
-func cosine(a, b map[string]float64) float64 {
-	var dot, na, nb float64
-	for k, v := range a {
-		dot += v * b[k]
-		na += v * v
-	}
-	for _, v := range b {
-		nb += v * v
-	}
-	if na == 0 || nb == 0 {
-		return 0
-	}
-	return dot / math.Sqrt(na*nb)
+	all := len(out)
+	sort.SliceStable(out, func(i, j int) bool { return min(out[i].A, out[i].B) > min(out[j].A, out[j].B) })
+	out = out[:min(limit, all)]
+	sort.SliceStable(out, func(i, j int) bool { return out[i].A > out[j].A })
+	return out, all
 }
 
 type Tally struct {

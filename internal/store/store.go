@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS films (
 	state     INTEGER NOT NULL DEFAULT 0 -- 0 to do, 1 has metadata, 2 not on TMDB
 );
 CREATE INDEX IF NOT EXISTS films_state ON films(state);
+-- Added later. NULL marks films whose metadata predates these columns; the
+-- metadata worker fetches those again, and they stay usable until it does.
+ALTER TABLE films ADD COLUMN IF NOT EXISTS countries TEXT;
+ALTER TABLE films ADD COLUMN IF NOT EXISTS backdrop TEXT;
 CREATE TABLE IF NOT EXISTS library (
 	username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
 	film_id  BIGINT NOT NULL REFERENCES films(id),
@@ -321,7 +325,9 @@ type Film struct {
 	TMDBID    int
 	TMDBType  string
 	Poster    string
+	Backdrop  string
 	Genres    []string
+	Countries []string
 	Directors []string
 	Actors    []string
 	Overview  string
@@ -337,20 +343,21 @@ func (f Film) Name() string {
 	return fmt.Sprintf("%s (%d)", f.Title, f.Year)
 }
 
-const filmCols = `f.id, f.title, f.year, f.tmdb_id, f.tmdb_type, f.poster, f.genres, f.directors, f.actors, f.overview, f.runtime, f.votes, f.state = 1`
+const filmCols = `f.id, f.title, f.year, f.tmdb_id, f.tmdb_type, f.poster, f.genres, f.directors, f.actors, f.overview, f.runtime, f.votes, f.state = 1,
+	COALESCE(f.countries, ''), COALESCE(f.backdrop, '')`
 
 type filmScan struct {
-	f                         Film
-	genres, directors, actors string
+	f                                    Film
+	genres, directors, actors, countries string
 }
 
 func (x *filmScan) dest() []any {
 	f := &x.f
-	return []any{&f.ID, &f.Title, &f.Year, &f.TMDBID, &f.TMDBType, &f.Poster, &x.genres, &x.directors, &x.actors, &f.Overview, &f.Runtime, &f.Votes, &f.HasMeta}
+	return []any{&f.ID, &f.Title, &f.Year, &f.TMDBID, &f.TMDBType, &f.Poster, &x.genres, &x.directors, &x.actors, &f.Overview, &f.Runtime, &f.Votes, &f.HasMeta, &x.countries, &f.Backdrop}
 }
 
 func (x *filmScan) film() Film {
-	x.f.Genres, x.f.Directors, x.f.Actors = split(x.genres), split(x.directors), split(x.actors)
+	x.f.Genres, x.f.Directors, x.f.Actors, x.f.Countries = split(x.genres), split(x.directors), split(x.actors), split(x.countries)
 	return x.f
 }
 
@@ -791,50 +798,87 @@ func (s *Store) WatchersInGuild(ctx context.Context, guildID string, filmID int6
 	})
 }
 
-// Overlap is how one member's library meets another's, reduced to what affinity needs.
+// Common is what two members have in common in one kind of thing, such as directors.
+type Common struct {
+	Items  int     // how many this member has
+	Shared int     // how many of them the viewer has too
+	Own    float64 // points this member scores against themselves, the most possible
+	Both   float64 // points for the shared ones
+}
+
+// Overlap is how one member's taste meets the viewer's. The keys are "films",
+// "directors", "genres" and "countries".
 type Overlap struct {
-	Username string
-	Films    int // library size
-	Shared   int
-	Rated    int     // shared films rated by both
-	Gap      float64 // total rating difference over those
-	Genres   map[string]float64
+	Username    string
+	All, Recent map[string]Common
 }
 
 // Overlaps compares an account with others inside the database, which avoids
 // fetching every library. The result includes the account itself.
-func (s *Store) Overlaps(ctx context.Context, username string, others []string) (map[string]*Overlap, error) {
-	all := append([]string{username}, others...)
-	out := map[string]*Overlap{}
-	rows, err := s.db.QueryContext(ctx, `SELECT o.username, COUNT(*), COUNT(m.film_id),
-			COUNT(*) FILTER (WHERE m.rating > 0 AND o.rating > 0),
-			COALESCE(SUM(ABS(m.rating - o.rating)) FILTER (WHERE m.rating > 0 AND o.rating > 0), 0)
-		FROM library o LEFT JOIN library m ON m.film_id = o.film_id AND m.username = $1
-		WHERE o.username = ANY($2) GROUP BY o.username`, username, all)
-	list, err := collect(rows, err, func(r *sql.Rows) (*Overlap, error) {
-		o := &Overlap{Genres: map[string]float64{}}
-		return o, r.Scan(&o.Username, &o.Films, &o.Shared, &o.Rated, &o.Gap)
+//
+// Everyone's films are ranked by rating and like, and their directors, genres and
+// countries by number of films. Each thing two members share scores points by the
+// lower of its two ranks, so a favourite of both counts most. Films score less the
+// further apart the ratings are: nothing from two stars, and half if either gave
+// none. This is done for all films and again for those watched since recent.
+func (s *Store) Overlaps(ctx context.Context, username string, others []string, recent string) (map[string]*Overlap, error) {
+	const points = `(1 + 300.0 / (%s + 9))` // 31 for first place, 17 for tenth, 4 for hundredth
+	rows, err := s.db.QueryContext(ctx, `
+		WITH logged AS (
+			SELECT FALSE AS recent, username, film_id, rating, liked FROM library WHERE username = ANY($2)
+			UNION ALL
+			(SELECT DISTINCT ON (username, film_id) TRUE, username, film_id, rating, liked FROM entries
+			WHERE username = ANY($2) AND watched >= $3 ORDER BY username, film_id, watched DESC, logged_at DESC)
+		), items AS (
+			SELECT recent, 'films' AS kind, username, film_id::text AS item, rating,
+				rating + CASE WHEN liked THEN 0.25 ELSE 0 END AS score
+			FROM logged
+			UNION ALL
+			SELECT l.recent, k.kind, l.username, i.item, 0, COUNT(*)
+			FROM logged l JOIN films f ON f.id = l.film_id
+			CROSS JOIN LATERAL (VALUES ('directors', f.directors), ('genres', f.genres), ('countries', f.countries)) k(kind, list)
+			CROSS JOIN LATERAL unnest(string_to_array(k.list, $4)) i(item)
+			GROUP BY 1, 2, 3, 4
+		), ranked AS (
+			-- Counting up to and including equals gives ties their lowest place, so a
+			-- long tail of directors seen once does not pass for favourites.
+			SELECT *, COUNT(*) OVER (PARTITION BY recent, kind, username ORDER BY score DESC) AS place FROM items
+		), beside AS (
+			-- The viewer's row for the same thing. A self-join would read better, but
+			-- Postgres misjudges its size and takes 50 times as long.
+			SELECT *, MAX(place) FILTER (WHERE username = $1) OVER same AS my_place,
+				MAX(rating) FILTER (WHERE username = $1) OVER same AS my_rating
+			FROM ranked WINDOW same AS (PARTITION BY recent, kind, item)
+		)
+		SELECT recent, kind, username, COUNT(*), SUM(`+fmt.Sprintf(points, "place")+`)::float8, COUNT(my_place),
+			COALESCE(SUM(`+fmt.Sprintf(points, "GREATEST(place, my_place)")+` * CASE
+				WHEN kind <> 'films' THEN 1
+				WHEN rating > 0 AND my_rating > 0 THEN GREATEST(0, 1 - ABS(rating - my_rating) / 2)
+				ELSE 0.5 END) FILTER (WHERE my_place IS NOT NULL), 0)::float8
+		FROM beside GROUP BY recent, kind, username`,
+		username, append([]string{username}, others...), recent, listSep)
+	type row struct {
+		recent     bool
+		kind, name string
+		Common
+	}
+	list, err := collect(rows, err, func(r *sql.Rows) (x row, err error) {
+		return x, r.Scan(&x.recent, &x.kind, &x.name, &x.Items, &x.Own, &x.Shared, &x.Both)
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range list {
-		out[o.Username] = o
-	}
-	type genre struct {
-		username, name string
-		n              float64
-	}
-	rows, err = s.db.QueryContext(ctx, `SELECT l.username, g, COUNT(*)::float8
-		FROM library l JOIN films f ON f.id = l.film_id, unnest(string_to_array(f.genres, $2)) g
-		WHERE l.username = ANY($1) GROUP BY l.username, g`, all, listSep)
-	genres, err := collect(rows, err, func(r *sql.Rows) (g genre, err error) { return g, r.Scan(&g.username, &g.name, &g.n) })
-	if err != nil {
-		return nil, err
-	}
-	for _, g := range genres {
-		if o := out[g.username]; o != nil {
-			o.Genres[g.name] = g.n
+	out := map[string]*Overlap{}
+	for _, x := range list {
+		o := out[x.name]
+		if o == nil {
+			o = &Overlap{x.name, map[string]Common{}, map[string]Common{}}
+			out[x.name] = o
+		}
+		if x.recent {
+			o.Recent[x.kind] = x.Common
+		} else {
+			o.All[x.kind] = x.Common
 		}
 	}
 	return out, nil
@@ -866,22 +910,26 @@ func (s *Store) Leaderboard(ctx context.Context, guildID, since string) ([]Stand
 // ---- metadata queue ----
 
 func (s *Store) FilmsWithoutMeta(ctx context.Context, limit int) ([]Film, error) {
-	// Films from feeds are newest and most visible, so they go first.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+filmCols+` FROM films f WHERE f.state = 0
-		ORDER BY f.tmdb_id > 0 DESC, f.id LIMIT $1`, limit)
+	// Films from feeds are newest and most visible, so they go first. Films that
+	// only lack the later columns can wait.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+filmCols+` FROM films f
+		WHERE f.state = 0 OR (f.state = 1 AND f.countries IS NULL)
+		ORDER BY f.state, f.tmdb_id > 0 DESC, f.id LIMIT $1`, limit)
 	return collect(rows, err, scanFilm)
 }
 
-// SaveMeta stores TMDB details; nil marks the film as not found.
+// SaveMeta stores TMDB details; nil marks the film as not found, or leaves it as
+// it is if it already had details.
 func (s *Store) SaveMeta(ctx context.Context, filmID int64, d *tmdb.Details) error {
 	if d == nil {
-		_, err := s.db.ExecContext(ctx, `UPDATE films SET state = 2 WHERE id = $1`, filmID)
+		_, err := s.db.ExecContext(ctx, `UPDATE films SET state = CASE WHEN state = 1 THEN 1 ELSE 2 END,
+			countries = COALESCE(countries, ''), backdrop = COALESCE(backdrop, '') WHERE id = $1`, filmID)
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE films SET state = 1, tmdb_id = $1, tmdb_type = $2, poster = $3, genres = $4,
-		directors = $5, actors = $6, overview = $7, runtime = $8, votes = $9 WHERE id = $10`,
+		directors = $5, actors = $6, overview = $7, runtime = $8, votes = $9, countries = $10, backdrop = $11 WHERE id = $12`,
 		d.ID, d.Type, d.Poster, strings.Join(d.Genres, listSep), strings.Join(d.Directors, listSep),
-		strings.Join(d.Actors, listSep), d.Overview, d.Runtime, d.Votes, filmID)
+		strings.Join(d.Actors, listSep), d.Overview, d.Runtime, d.Votes, strings.Join(d.Countries, listSep), d.Backdrop, filmID)
 	return err
 }
 

@@ -9,12 +9,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"boxdbot/internal/config"
+	"boxdbot/internal/stats"
 	"boxdbot/internal/store/storetest"
 
 	"github.com/bwmarrin/discordgo"
@@ -104,7 +106,7 @@ func (w *world) serve(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(path, "/tmdb/movie/") {
-		fmt.Fprint(rw, `{"id":5,"title":"Found Film","release_date":"1999-01-01","runtime":100,"vote_count":3000,"genres":[{"name":"Drama"}],"credits":{"cast":[{"name":"Actor A"}],"crew":[{"name":"Director D","job":"Director"}]}}`)
+		fmt.Fprint(rw, `{"id":5,"title":"Found Film","release_date":"1999-01-01","runtime":100,"vote_count":3000,"genres":[{"name":"Drama"}],"production_countries":[{"name":"Japan"}],"credits":{"cast":[{"name":"Actor A"}],"crew":[{"name":"Director D","job":"Director"}]}}`)
 		return
 	}
 	user := strings.Trim(strings.TrimSuffix(path, "/rss/"), "/")
@@ -211,8 +213,10 @@ func TestCommands(t *testing.T) {
 	for _, by := range []string{"directors", "actors", "genres", "decades"} {
 		w.expect("1", "top "+by, "2 films")
 	}
-	w.expect("1", "affinity", "<@2>", "2 films in common")
-	w.expect("1", "taste <@2>", "affinity", "You both love", "Heat", "You disagree on", "Ran", "Director D 2 / 2")
+	w.expect("1", "affinity", "Server neighbours", "<@2>", "%` films", "%` directors", "%` genres", "%` countries")
+	w.expect("1", "affinity <@2>", "SAM", "<@1>")
+	w.expect("1", "taste <@2>", "affinity", "You both love", "Heat", "You disagree on", "Ran", "All time: 2 films in common")
+	w.expect("1", "taste <@2> 6 months", "Last 6 months: 2 films in common")
 	w.expect("1", "taste <@1>", "someone else")
 	w.expect("1", "taste <@404>", "in this server")
 	w.expect("1", "taste <@3>", "hasn't linked")
@@ -334,6 +338,91 @@ func TestImport(t *testing.T) {
 	}
 	w.expect("1", "top", "Heat (1995)", "★★★★½")
 	w.expect("1", "watchlist", "Ran (1985)")
+}
+
+func TestButtons(t *testing.T) {
+	w := newWorld(t)
+	now := time.Now().Add(-time.Hour)
+	var films []item
+	for i := range 3 {
+		films = append(films, item{i, fmt.Sprintf("Film %d", i), 4, "", now})
+	}
+	for i := range 14 {
+		name := fmt.Sprintf("member%d", i)
+		w.set(name, films...)
+		w.expect(strconv.Itoa(i+1), "link "+name, "Linked")
+	}
+	w.fillMeta()
+	// click presses a button the way Discord does, and returns the answer.
+	click := func(x button, by string) string {
+		t.Helper()
+		if len(x.id) > maxButtonID {
+			t.Errorf("%s: button ID is %d characters", x.id, len(x.id))
+		}
+		w.skipWaits()
+		w.calls = nil
+		w.handleInteraction(context.Background(), &discordgo.InteractionCreate{Interaction: &discordgo.Interaction{
+			ID: "i", AppID: "a", Token: "tok", GuildID: guild, Type: discordgo.InteractionMessageComponent,
+			Member: &discordgo.Member{User: &discordgo.User{ID: by}},
+			Data:   discordgo.MessageComponentInteractionData{CustomID: x.id, ComponentType: discordgo.ButtonComponent}}})
+		if len(w.calls) != 2 || !strings.Contains(w.calls[0], `"type":6`) {
+			t.Fatalf("%s: %q", x.id, w.calls)
+		}
+		return w.calls[1]
+	}
+
+	r := w.expect("1", "affinity", "Page 1/2", "13 neighbours")
+	back, next := r.buttons[0][0], r.buttons[0][1]
+	if !back.off || next.off {
+		t.Errorf("first page: %+v", r.buttons)
+	}
+	// Someone else turning the page still sees the first person's neighbours.
+	if s := click(next, "5"); !strings.HasPrefix(s, "PATCH") || !strings.Contains(s, "Page 2/2") || !strings.Contains(s, "MEMBER0") {
+		t.Error(s)
+	}
+
+	r = w.expect("1", "taste <@2> year", "Last year: 3 films in common")
+	ids := map[string]bool{}
+	for _, x := range r.buttons[0] {
+		if ids[x.id] {
+			t.Errorf("two buttons share the ID %s", x.id)
+		}
+		ids[x.id] = true
+		if x.off != (x.label == "Films") {
+			t.Errorf("%+v", x)
+		}
+	}
+	for i, want := range []string{"affinity", "Director D", "Actor A", "Drama", "Japan"} {
+		if s := click(r.buttons[0][i], "1"); !strings.Contains(s, want) || !strings.Contains(s, "components") {
+			t.Errorf("%s: %s", r.buttons[0][i].label, s)
+		}
+	}
+	if s := click(r.buttons[0][1], "1"); !strings.Contains(s, "1 match, 100.0% of member0's 1 director · Last year") {
+		t.Error(s)
+	}
+	// Discord snowflakes are up to 20 digits, so check the longest ID there can be.
+	long := &call{userID: strings.Repeat("9", 20), args: map[string]string{"user": strings.Repeat("9", 20), "period": "6months", "more": "1"}}
+	if x := long.again("taste", "", false, "tab", "countries"); len(x.id) > maxButtonID {
+		t.Errorf("%s is %d characters", x.id, len(x.id))
+	}
+
+	// A failed click tells only the clicker, and leaves the message alone.
+	w.expect("2", "unlink", "Unlinked")
+	if s := click(r.buttons[0][1], "1"); !strings.HasPrefix(s, "POST") || !strings.Contains(s, "hasn't linked") || !strings.Contains(s, `"flags":64`) {
+		t.Error(s)
+	}
+}
+
+func TestTable(t *testing.T) {
+	got := table("Directors", "papatintin", "sam", []stats.Match{{Name: "Hirokazu Kore-eda and more", A: 12, B: 3}, {Name: "Agnès Varda", A: 2, B: 2}, {Name: "Ozu", A: 1, B: 10}})
+	want := "```\n" +
+		"Directors          papatin…   sam\n" +
+		"Hirokazu Kore-eda…       12 > 3\n" +
+		"Agnès Varda               2 • 2\n" +
+		"Ozu                       1 < 10\n```"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
 }
 
 // Both entry points, through the real Discord library's request encoding.

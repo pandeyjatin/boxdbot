@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -51,9 +52,24 @@ func TestReceipt(t *testing.T) {
 	check(t, "receipt-empty.png", b, err)
 }
 
-func TestGrid(t *testing.T) {
-	p := image.NewRGBA(image.Rect(0, 0, 342, 513))
-	draw.Draw(p, p.Bounds(), image.NewUniform(color.RGBA{150, 60, 60, 255}), image.Point{}, draw.Src)
-	b, err := Grid([]Tile{{"A", 4.5, p}, {"No Poster For This Film", 5, nil}, {"C", 0, p}, {"D", 0.5, nil}}, 3)
-	check(t, "grid.jpg", b, err)
+func TestFilmstrip(t *testing.T) {
+	still, poster := image.NewRGBA(image.Rect(0, 0, 780, 439)), image.NewRGBA(image.Rect(0, 0, 342, 513))
+	draw.Draw(still, still.Bounds(), image.NewUniform(color.RGBA{60, 110, 150, 255}), image.Point{}, draw.Src)
+	draw.Draw(poster, poster.Bounds(), image.NewUniform(color.RGBA{150, 60, 60, 255}), image.Point{}, draw.Src)
+	frames := []Frame{{"A", 4.5, still, poster}, {"No Picture For This Film", 5, nil, nil}, {"Only a Poster", 0, nil, poster},
+		{"A Title Much Too Long to Fit Along the Bottom of One Frame of Film", 0.5, still, nil}}
+	for perRow := 1; perRow <= 5; perRow++ {
+		var many []Frame
+		for len(many) < perRow*perRow {
+			many = append(many, frames[len(many)%len(frames)])
+		}
+		b, err := Filmstrip(many, perRow)
+		check(t, fmt.Sprintf("strip-%d.jpg", perRow), b, err)
+		c, _, _ := image.DecodeConfig(bytes.NewReader(b))
+		if r := float64(c.Width) / float64(c.Height); r < 1.6 || r > 2 {
+			t.Errorf("%d per row: %dx%d is not widescreen", perRow, c.Width, c.Height)
+		}
+	}
+	b, err := Filmstrip(frames, 3) // last strip has empty frames
+	check(t, "strip-short.jpg", b, err)
 }

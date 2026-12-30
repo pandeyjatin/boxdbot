@@ -5,7 +5,7 @@ A Discord bot for Letterboxd members, in the spirit of .fmbot. Every command wor
 ## Setup
 
 1. Create an app at <https://discord.com/developers/applications>. Under **Bot**, copy the token and turn on **Message Content Intent** (the `b.` commands need it, and the bot won't connect without it).
-2. Get a free TMDB key at <https://www.themoviedb.org/settings/api>. Without one the bot runs, but has no iceberg, runtimes, genres or posters.
+2. Get a free TMDB key at <https://www.themoviedb.org/settings/api>. Without one the bot runs, but has no iceberg, runtimes, genres or pictures.
 3. Create a free Postgres database at <https://supabase.com>. Under **Connect**, copy the **Session pooler** string (port 5432) and put your database password in it. If the password has symbols, percent-encode them, or reset it to letters and digits.
 4. `cp .env.example .env` and fill in `DISCORD_TOKEN`, `TMDB_KEY` and `DATABASE_URL`.
 5. Invite the bot, with your app's ID in place of `APP_ID`:
@@ -35,11 +35,11 @@ Things to know:
 | `link <username>` | Link a Letterboxd account |
 | `import` | Add full history from a Letterboxd export ZIP |
 | `profile`, `recent`, `review`, `top` | A member's stats, latest logs, latest review and rankings |
-| `affinity` | Who in the server shares your taste |
-| `taste @user` | Detailed comparison: shared favourites, disagreements, directors, genres |
+| `affinity [@user]` | Server neighbours: who here has the closest taste, with a score for films, directors, genres and countries |
+| `taste @user [month\|6months\|year\|all]` | Side-by-side comparison, with tabs for films, directors, actors, genres and countries |
 | `iceberg [month\|6months\|year\|all]` | Films from blockbusters down to deep cuts |
 | `receipt [week\|month\|year\|all]` | A receipt of watched films |
-| `grid [recent\|top] [2-5]` | Poster collage |
+| `grid [recent\|top] [2-5]` | Widescreen film strip of stills |
 | `film <title>` | Film details and who in the server has seen it |
 | `watchlist [@user]` | Random pick from your watchlist, or one you share |
 | `leaderboard [films\|hours\|year]` | Server ranking |
@@ -54,7 +54,7 @@ Letterboxd blocks bots from profile, film list and diary pages, and its terms pr
 
 - **RSS feeds** (`letterboxd.com/<user>/rss/`) for new logs and reviews. A feed holds only about the last 10 logs.
 - **Exports** that members download from Letterboxd and pass to `/import`, for everything older. The bot reads only the username from the export's profile file, not the email address in it.
-- **TMDB** for genres, cast, runtime, posters and popularity.
+- **TMDB** for genres, countries, cast, runtime, stills, posters and popularity.
 
 The terms are broad enough that they may cover automated RSS reading too, so ask Letterboxd before running this for a large audience.
 
@@ -62,7 +62,14 @@ Requests to Letterboxd are at least 2 seconds apart, and stop for 30 minutes if 
 
 ## How affinity works
 
-60% how closely two people rate the same films, 25% how much of their viewing overlaps, 15% how alike their genre mixes are. Rating agreement counts for less when few films are rated by both. See `internal/stats/stats.go`.
+It follows [.fmbot](https://github.com/fmbot-discord/fmbot)'s affinity, adapted from music to films:
+
+1. Each member's films are ranked by rating and like, and their directors, genres and countries by number of films.
+2. Everything two members share scores points by the lower of its two ranks, so what both put near the top counts most. A film scores less the further apart its ratings are.
+3. The points become a percentage of the most the two could have scored. Films from the last 90 days count double on top, if both members have some.
+4. The total is 60% films, 30% directors, 5% genres and 5% countries. Nearly everyone shares genres and countries, so those only nudge it.
+
+Film and director scores are doubled, because even close friends share a minority of them, and count for less when only a few are shared. The score is the same whichever of the two asks. See `Overlaps` in `internal/store/store.go` and `Score` in `internal/stats/stats.go`.
 
 ## Development
 

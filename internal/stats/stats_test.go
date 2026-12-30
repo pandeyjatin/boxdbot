@@ -14,24 +14,65 @@ func lib(from, n int, rating float64, genre string) []store.LibraryFilm {
 	return out
 }
 
-func TestCompareOrdering(t *testing.T) {
-	me := lib(0, 40, 4, "Drama")
-	twin := Compare(me, lib(0, 40, 4, "Drama"))
-	near := Compare(me, lib(20, 40, 3.5, "Drama"))
-	far := Compare(me, lib(30, 40, 0.5, "Horror"))
-	one := Compare(me, lib(39, 40, 4, "Drama"))
-	if !(twin.Score > near.Score && near.Score > far.Score && near.Score > one.Score) {
-		t.Errorf("twin %.1f near %.1f far %.1f one %.1f", twin.Score, near.Score, far.Score, one.Score)
+func TestCompare(t *testing.T) {
+	seen, rated := Compare(lib(0, 40, 4, "Drama"), append(lib(20, 40, 3.5, "Drama"), lib(0, 5, 0, "Drama")...))
+	if seen != 25 || len(rated) != 20 || rated[0].Gap() != 0.5 {
+		t.Errorf("seen %d rated %+v", seen, rated)
 	}
-	if twin.Score < 85 || twin.Score > 100 || twin.Shared != 40 {
-		t.Errorf("twin: %.1f shared %d", twin.Score, twin.Shared)
+}
+
+func overlap(shared int, both, own float64) *store.Overlap {
+	o := &store.Overlap{All: map[string]store.Common{}, Recent: map[string]store.Common{}}
+	for _, k := range []string{"films", "directors", "genres", "countries"} {
+		o.All[k] = store.Common{Items: 40, Shared: shared, Own: own, Both: both}
 	}
-	if none := Compare(me, lib(100, 5, 4, "Drama")); none.Score != 0 {
-		t.Errorf("nothing shared: %.1f", none.Score)
+	return o
+}
+
+func TestScore(t *testing.T) {
+	me := overlap(40, 200, 200)
+	twin, near, one := Score(me, me), Score(me, overlap(20, 60, 200)), Score(me, overlap(1, 5, 200))
+	if !(twin.Percent > near.Percent && near.Percent > one.Percent && one.Percent > 0) {
+		t.Errorf("twin %+v near %+v one %+v", twin, near, one)
 	}
-	back := Compare(lib(20, 40, 3.5, "Drama"), me)
-	if d := back.Score - near.Score; d > 1e-9 || d < -1e-9 {
-		t.Error("not symmetric")
+	if twin.Percent < 90 || twin.Percent > 100 || len(twin.Parts) != 4 {
+		t.Errorf("twin: %+v", twin)
+	}
+	if none := Score(me, overlap(0, 0, 200)); none.Percent != 0 || len(none.Parts) != 0 {
+		t.Errorf("nothing shared: %+v", none)
+	}
+	if gone := Score(me, nil); gone.Percent != 0 {
+		t.Errorf("no films: %+v", gone)
+	}
+
+	// Without details from TMDB there are only films to go by.
+	bare := overlap(20, 60, 200)
+	for _, k := range []string{"directors", "genres", "countries"} {
+		delete(bare.All, k)
+	}
+	if a := Score(me, bare); len(a.Parts) != 1 || a.Percent != a.Parts[0].Percent {
+		t.Errorf("films only: %+v", a)
+	}
+
+	// Recent films count only when both have some.
+	mine, theirs := overlap(20, 60, 200), overlap(20, 60, 200)
+	before := Score(mine, theirs).Percent
+	mine.Recent["films"] = store.Common{Items: 5, Shared: 5, Own: 90, Both: 90}
+	if a := Score(mine, theirs); a.Percent != before {
+		t.Errorf("one-sided recent films changed %.1f to %.1f", before, a.Percent)
+	}
+	theirs.Recent["films"] = mine.Recent["films"]
+	if a := Score(mine, theirs); a.Percent <= before {
+		t.Errorf("shared recent films took %.1f to %.1f", before, a.Percent)
+	}
+}
+
+func TestMatches(t *testing.T) {
+	a := []Tally{{Name: "Mann", Count: 9}, {Name: "Varda", Count: 5}, {Name: "Ozu", Count: 4}, {Name: "Lynch", Count: 1}}
+	b := []Tally{{Name: "Ozu", Count: 7}, {Name: "Varda", Count: 5}, {Name: "Mann", Count: 1}}
+	got, all := Matches(a, b, 2)
+	if all != 3 || len(got) != 2 || got[0] != (Match{"Varda", 5, 5}) || got[1] != (Match{"Ozu", 4, 7}) {
+		t.Errorf("%d %+v", all, got)
 	}
 }
 

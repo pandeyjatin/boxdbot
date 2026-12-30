@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -44,16 +45,18 @@ func commands() []*command {
 		{name: "review", aliases: []string{"rv"}, desc: "Show the latest review", opts: []option{who}, run: (*Bot).review},
 		{name: "top", desc: "Rank what a member watches most", opts: []option{
 			{name: "by", desc: "What to rank", kind: optChoice, choices: []string{"films", "directors", "actors", "genres", "decades"}}, who}, run: (*Bot).top},
-		{name: "affinity", aliases: []string{"aff"}, desc: "Find who here shares your taste, or score one person", guild: true, opts: []option{other}, run: (*Bot).affinity},
-		{name: "taste", aliases: []string{"t", "compare"}, desc: "Compare your taste with someone in detail", guild: true,
-			opts: []option{{name: "user", desc: "Who to compare with", kind: optUser, required: true}}, run: (*Bot).taste},
+		{name: "affinity", aliases: []string{"aff", "n", "neighbours", "neighbors", "soulmates"}, desc: "Rank who here has the closest taste in films",
+			guild: true, opts: []option{who}, run: (*Bot).affinity},
+		{name: "taste", aliases: []string{"t", "compare"}, desc: "Compare your films, directors, actors, genres and countries with someone's", guild: true,
+			opts: []option{{name: "user", desc: "Who to compare with", kind: optUser, required: true},
+				{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}}, run: (*Bot).taste},
 		{name: "iceberg", aliases: []string{"ice"}, desc: "Draw a film iceberg, from blockbusters to deep cuts", opts: []option{
-			{name: "period", desc: "Defaults to all time", kind: optChoice, choices: []string{"month", "6months", "year", "all"}}, who}, run: (*Bot).iceberg},
+			{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}, who}, run: (*Bot).iceberg},
 		{name: "receipt", aliases: []string{"rcpt"}, desc: "Print a receipt of watched films", opts: []option{
 			{name: "period", desc: "Defaults to month", kind: optChoice, choices: []string{"week", "month", "year", "all"}}, who}, run: (*Bot).receipt},
-		{name: "grid", aliases: []string{"chart", "c"}, desc: "Make a poster collage", opts: []option{
+		{name: "grid", aliases: []string{"chart", "c"}, desc: "Lay films out as a strip of film", opts: []option{
 			{name: "of", desc: "Defaults to recent", kind: optChoice, choices: []string{"recent", "top"}},
-			{name: "size", desc: "Posters per side, 2 to 5", kind: optInt, min: 2, max: 5}, who}, run: (*Bot).grid},
+			{name: "size", desc: "Frames per side, 2 to 5", kind: optInt, min: 2, max: 5}, who}, run: (*Bot).grid},
 		{name: "film", aliases: []string{"f", "movie", "whoknows", "wk"}, desc: "Look up a film and who here has seen it",
 			opts: []option{{name: "title", desc: "Film title, with a year if needed", kind: optText, required: true}}, run: (*Bot).film},
 		{name: "watchlist", aliases: []string{"wl", "pick"}, desc: "Pick a film from your watchlist, or one you share with someone", opts: []option{other}, run: (*Bot).watchlist},
@@ -263,6 +266,7 @@ func (b *Bot) profile(c *call) (*reply, error) {
 func genresOf(f store.Film) []string    { return f.Genres }
 func directorsOf(f store.Film) []string { return f.Directors }
 func actorsOf(f store.Film) []string    { return f.Actors }
+func countriesOf(f store.Film) []string { return f.Countries }
 func decade(f store.Film) []string {
 	if f.Year == 0 {
 		return nil
@@ -371,136 +375,7 @@ func (b *Bot) top(c *call) (*reply, error) {
 
 const errNoMeta = userError("I don't have film details for that yet. They fill in a few minutes after linking or importing.")
 
-// ---- comparisons ----
-
-func (b *Bot) affinity(c *call) (*reply, error) {
-	if c.args["user"] != "" {
-		return b.taste(c)
-	}
-	me, err := b.member(c)
-	if err != nil {
-		return nil, err
-	}
-	users, err := b.store.GuildUsers(c.ctx, c.guildID)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	for _, u := range users {
-		names = append(names, u.Username)
-	}
-	laps, err := b.store.Overlaps(c.ctx, me.Username, names)
-	if err != nil {
-		return nil, err
-	}
-	mine := laps[me.Username]
-	if mine == nil {
-		return nil, sorry("`%s` has no films logged yet.", me.Username)
-	}
-	type match struct {
-		u      store.User
-		score  float64
-		shared int
-	}
-	var ms []match
-	for _, u := range users {
-		if o := laps[u.Username]; o != nil && u.Username != me.Username && o.Shared > 0 {
-			ms = append(ms, match{u, stats.Score(o.Shared, o.Rated, o.Gap, mine.Films, o.Films, mine.Genres, o.Genres), o.Shared})
-		}
-	}
-	if len(ms) == 0 {
-		return nil, sorry("Nobody else here shares a film with you yet. Get people to `/link` and `/import`.")
-	}
-	sort.SliceStable(ms, func(i, j int) bool { return ms[i].score > ms[j].score })
-	var lines []string
-	for i, m := range ms[:min(10, len(ms))] {
-		lines = append(lines, fmt.Sprintf("%d. <@%s> **%.0f%%** · %s in common", i+1, m.u.DiscordID, m.score, plural(m.shared, "film")))
-	}
-	return &reply{embed: &discordgo.MessageEmbed{Author: byline(me), Title: "Closest taste in this server", Description: strings.Join(lines, "\n"), Footer: partial(me)}}, nil
-}
-
-func (b *Bot) taste(c *call) (*reply, error) {
-	them, err := b.member(c)
-	if err != nil {
-		return nil, err
-	}
-	me, err := b.member(&call{ctx: c.ctx, userID: c.userID})
-	if err != nil {
-		return nil, err
-	}
-	if me.Username == them.Username {
-		return nil, sorry("Pick someone else to compare with. You match yourself perfectly.")
-	}
-	mine, err := b.library(c.ctx, me)
-	if err != nil {
-		return nil, err
-	}
-	theirs, err := b.library(c.ctx, them)
-	if err != nil {
-		return nil, err
-	}
-	a := stats.Compare(mine, theirs)
-	em := &discordgo.MessageEmbed{
-		Title:       clip(fmt.Sprintf("%s and %s", me.Username, them.Username), 250),
-		Description: fmt.Sprintf("**%.0f%% affinity**\n%s in common, %d rated by both", a.Score, plural(a.Shared, "film"), len(a.Rated)),
-		Footer:      partial(me, them),
-	}
-	pairs := func(name string, ps []stats.Pair) {
-		var lines []string
-		for _, p := range ps[:min(5, len(ps))] {
-			lines = append(lines, fmt.Sprintf("**%s** %s / %s", escape(clip(p.Film.Name(), 70)), stars(p.A), stars(p.B)))
-		}
-		if len(lines) > 0 {
-			em.Fields = append(em.Fields, &discordgo.MessageEmbedField{Name: name, Value: clip(strings.Join(lines, "\n"), 1024)})
-		}
-	}
-	var love, clash []stats.Pair
-	for _, p := range a.Rated {
-		if p.A >= 4 && p.B >= 4 {
-			love = append(love, p)
-		}
-		if p.Gap() >= 1.5 {
-			clash = append(clash, p)
-		}
-	}
-	sort.SliceStable(love, func(i, j int) bool { return love[i].A+love[i].B > love[j].A+love[j].B })
-	sort.SliceStable(clash, func(i, j int) bool { return clash[i].Gap() > clash[j].Gap() })
-	pairs("You both love", love)
-	pairs("You disagree on", clash)
-	for _, k := range []struct {
-		name string
-		of   func(store.Film) []string
-	}{{"Directors you share", directorsOf}, {"Genres you share", genresOf}} {
-		if s := shared(stats.Top(mine, k.of), stats.Top(theirs, k.of)); s != "" {
-			em.Fields = append(em.Fields, &discordgo.MessageEmbedField{Name: k.name, Value: clip(s, 1024), Inline: true})
-		}
-	}
-	return &reply{embed: em}, nil
-}
-
-// shared lists the names both have most of, with each person's count.
-func shared(a, b []stats.Tally) string {
-	theirs := map[string]int{}
-	for _, t := range b {
-		theirs[t.Name] = t.Count
-	}
-	type both struct {
-		name string
-		a, b int
-	}
-	var out []both
-	for _, t := range a {
-		if n := theirs[t.Name]; n > 0 {
-			out = append(out, both{t.Name, t.Count, n})
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return min(out[i].a, out[i].b) > min(out[j].a, out[j].b) })
-	var lines []string
-	for _, x := range out[:min(6, len(out))] {
-		lines = append(lines, fmt.Sprintf("%s %d / %d", escape(x.name), x.a, x.b))
-	}
-	return strings.Join(lines, "\n")
-}
+// ---- server ranking ----
 
 func (b *Bot) leaderboard(c *call) (*reply, error) {
 	by := c.or("by", "films")
@@ -540,12 +415,7 @@ func (b *Bot) iceberg(c *call) (*reply, error) {
 		return nil, err
 	}
 	period := c.or("period", "all")
-	var lib []store.LibraryFilm
-	if period == "all" {
-		lib, err = b.library(c.ctx, u)
-	} else {
-		lib, err = b.watchedSince(c.ctx, u, lookback(period, time.Now()))
-	}
+	lib, err := b.filmsIn(c.ctx, u, period)
 	if err != nil {
 		return nil, err
 	}
@@ -561,8 +431,7 @@ func (b *Bot) iceberg(c *call) (*reply, error) {
 	if known == 0 {
 		return nil, errNoMeta
 	}
-	label := map[string]string{"month": "Last month", "6months": "Last 6 months", "year": "Last year", "all": "All time"}[period]
-	img, err := render.Iceberg(u.Username, label, names)
+	img, err := render.Iceberg(u.Username, periodNames[period], names)
 	if err != nil {
 		return nil, err
 	}
@@ -669,11 +538,11 @@ func (b *Bot) grid(c *call) (*reply, error) {
 	}
 	size := c.int("size", 3)
 	want := size * size
-	var tiles []render.Tile
-	var posters []string
+	var frames []render.Frame
+	var films []store.Film
 	add := func(f store.Film, rating float64) {
-		tiles = append(tiles, render.Tile{Title: f.Title, Rating: rating})
-		posters = append(posters, tmdb.ImageURL(f.Poster, "w342"))
+		frames = append(frames, render.Frame{Title: f.Title, Rating: rating})
+		films = append(films, f)
 	}
 	of := c.or("of", "recent")
 	if of == "top" {
@@ -692,39 +561,48 @@ func (b *Bot) grid(c *call) (*reply, error) {
 		}
 		seen := map[int64]bool{}
 		for _, e := range es {
-			if !seen[e.ID] && len(tiles) < want {
+			if !seen[e.ID] && len(frames) < want {
 				seen[e.ID] = true
 				add(e.Film, e.Rating)
 			}
 		}
 	}
-	if len(tiles) == 0 {
+	if len(frames) == 0 {
 		return nil, sorry("`%s` has no diary entries yet.", u.Username)
 	}
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 6)
-	for i, url := range posters {
-		if url == "" {
-			continue
-		}
+	for i, f := range films {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			data, err := b.download(c.ctx, url, 5<<20)
-			if err != nil {
-				return // the tile shows its title instead
-			}
-			if img, _, err := image.Decode(strings.NewReader(string(data))); err == nil {
-				tiles[i].Poster = img
+			if frames[i].Still = b.fetchImage(c.ctx, f.Backdrop, "w780"); frames[i].Still == nil {
+				frames[i].Poster = b.fetchImage(c.ctx, f.Poster, "w342")
 			}
 		})
 	}
 	wg.Wait()
-	img, err := render.Grid(tiles, min(size, len(tiles)))
+	img, err := render.Filmstrip(frames, min(size, len(frames)))
 	if err != nil {
 		return nil, err
 	}
 	return picture(u, of+" films", img), nil
+}
+
+// fetchImage gets a picture from TMDB, or nil if there is none to be had.
+func (b *Bot) fetchImage(ctx context.Context, path, size string) image.Image {
+	if path == "" {
+		return nil
+	}
+	data, err := b.download(ctx, tmdb.ImageURL(path, size), 5<<20)
+	if err != nil {
+		return nil
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	return img
 }
 
 // ---- films ----

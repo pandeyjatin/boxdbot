@@ -25,7 +25,9 @@ type Details struct {
 	Title     string
 	Year      int
 	Poster    string // path, see ImageURL
+	Backdrop  string // landscape still, likewise a path
 	Genres    []string
+	Countries []string
 	Directors []string
 	Actors    []string
 	Runtime   int
@@ -171,12 +173,14 @@ func (c *Client) Get(ctx context.Context, kind string, id int) (*Details, error)
 	var out struct {
 		searchResult
 		Poster   string  `json:"poster_path"`
+		Backdrop string  `json:"backdrop_path"`
 		Overview string  `json:"overview"`
 		Runtime  int     `json:"runtime"`
 		Episodes int     `json:"number_of_episodes"`
 		EpTimes  []int   `json:"episode_run_time"`
 		Votes    int     `json:"vote_count"`
 		Genres   []named `json:"genres"`
+		Places   []named `json:"production_countries"`
 		Creators []named `json:"created_by"`
 		Credits  struct {
 			Cast []named `json:"cast"`
@@ -188,7 +192,7 @@ func (c *Client) Get(ctx context.Context, kind string, id int) (*Details, error)
 		return nil, err
 	}
 	d := &Details{
-		ID: out.ID, Type: kind, Title: out.title(), Year: out.year(), Poster: out.Poster,
+		ID: out.ID, Type: kind, Title: out.title(), Year: out.year(), Poster: out.Poster, Backdrop: out.Backdrop,
 		Runtime: out.Runtime, Votes: out.Votes, Overview: out.Overview,
 	}
 	if kind == "tv" && len(out.EpTimes) > 0 {
@@ -196,6 +200,12 @@ func (c *Client) Get(ctx context.Context, kind string, id int) (*Details, error)
 	}
 	for _, g := range out.Genres {
 		d.Genres = append(d.Genres, g.Name)
+	}
+	for _, p := range out.Places {
+		if p.Name == "United States of America" {
+			p.Name = "United States"
+		}
+		d.Countries = append(d.Countries, p.Name)
 	}
 	for _, p := range out.Credits.Crew {
 		if p.Job == "Director" {

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
-	"image"
 	"image/jpeg"
 	"image/png"
 	"math"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/fogleman/gg"
-	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
@@ -192,57 +190,6 @@ func DrawReceipt(r Receipt) ([]byte, error) {
 		x += bar + float64(2+seed>>20%3)
 	}
 	return encode(dc)
-}
-
-// ---- grid ----
-
-type Tile struct {
-	Title  string
-	Rating float64
-	Poster image.Image // may be nil
-}
-
-const tileW, tileH = 220, 330
-
-// Grid lays posters out in rows of the given width.
-func Grid(tiles []Tile, perRow int) ([]byte, error) {
-	rows := (len(tiles) + perRow - 1) / perRow
-	dc := gg.NewContext(tileW*perRow, tileH*max(rows, 1))
-	dc.SetRGB255(20, 24, 28)
-	dc.Clear()
-	canvas := dc.Image().(*image.RGBA)
-	title, small := face(bold, 20), face(bold, 18)
-	for i, t := range tiles {
-		x, y := i%perRow*tileW, i/perRow*tileH
-		if t.Poster != nil {
-			draw.ApproxBiLinear.Scale(canvas, image.Rect(x, y, x+tileW, y+tileH), t.Poster, t.Poster.Bounds(), draw.Src, nil)
-		} else {
-			dc.SetRGB255(44, 52, 64)
-			dc.DrawRectangle(float64(x+2), float64(y+2), tileW-4, tileH-4)
-			dc.Fill()
-			dc.SetFontFace(title)
-			dc.SetRGB(1, 1, 1)
-			lines := dc.WordWrap(t.Title, tileW-30)
-			if len(lines) > 8 {
-				lines = lines[:8]
-			}
-			for j, l := range lines {
-				dc.DrawStringAnchored(fit(dc, l, tileW-20), float64(x)+tileW/2, float64(y)+tileH/2+(float64(j)-float64(len(lines)-1)/2)*26, 0.5, 0.5)
-			}
-		}
-		if t.Rating > 0 {
-			bx, by := float64(x+tileW-66), float64(y+tileH-38)
-			dc.SetRGBA(0, 0, 0, 0.75)
-			dc.DrawRoundedRectangle(bx, by, 58, 30, 6)
-			dc.Fill()
-			dc.SetRGB255(0, 224, 84)
-			star(dc, bx+16, by+15, 9)
-			dc.SetFontFace(small)
-			dc.SetRGB(1, 1, 1)
-			dc.DrawStringAnchored(fmt.Sprintf("%.1f", t.Rating), bx+40, by+14, 0.5, 0.5)
-		}
-	}
-	return encodeJPEG(dc)
 }
 
 // The Go fonts have no star, so draw one.

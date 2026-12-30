@@ -90,9 +90,11 @@ func (c *call) or(name, def string) string {
 }
 
 type reply struct {
-	text  string
-	embed *discordgo.MessageEmbed
-	image []byte
+	text    string
+	embed   *discordgo.MessageEmbed
+	image   []byte
+	buttons [][]button // rows
+	failed  bool       // text says what went wrong
 }
 
 // userError is a message meant for the person who ran the command.

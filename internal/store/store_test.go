@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -193,15 +194,82 @@ func TestOverlaps(t *testing.T) {
 	films, err := s.FilmsWithoutMeta(ctx, 10)
 	must(t, err)
 	for _, f := range films {
-		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Genres: []string{"Drama", "War"}}))
+		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Genres: []string{"Drama", "War"}, Directors: []string{"D"}}))
 	}
-	o, err := s.Overlaps(ctx, "dave", []string{"sam", "kim", "dave"})
+	near := func(got, want float64) bool { return math.Abs(got-want) < 1e-9 }
+	pt := func(place float64) float64 { return 1 + 300/(place+9) }
+	o, err := s.Overlaps(ctx, "dave", []string{"sam", "kim", "dave"}, "2024-01-01")
 	must(t, err)
-	if x := o["sam"]; x.Films != 4 || x.Shared != 3 || x.Rated != 2 || x.Gap != 1.5 || x.Genres["War"] != 4 {
+	// Dave ranks A, B, C and Sam ranks A, B, C, D. A is a star apart, B half a
+	// star, and Dave did not rate C.
+	x := o["sam"].All["films"]
+	if x.Items != 4 || x.Shared != 3 || !near(x.Own, pt(1)+pt(2)+pt(3)+pt(4)) || !near(x.Both, pt(1)*0.5+pt(2)*0.75+pt(3)*0.5) {
 		t.Errorf("sam: %+v", x)
 	}
-	if o["dave"].Films != 3 || o["kim"].Shared != 0 {
-		t.Errorf("dave %+v kim %+v", o["dave"], o["kim"])
+	if g := o["sam"].All["genres"]; g.Items != 2 || g.Shared != 2 || !near(g.Own, 2*pt(2)) || !near(g.Both, 2*pt(2)) { // tied, so both second
+		t.Errorf("sam's genres: %+v", g)
+	}
+	if d := o["kim"].All; d["films"].Shared != 0 || d["films"].Both != 0 || d["directors"].Shared != 1 {
+		t.Errorf("kim: %+v", d)
+	}
+	if len(o["sam"].All) != 3 || len(o["sam"].Recent) != 0 {
+		t.Errorf("sam has countries or recent films: %+v", o["sam"])
+	}
+	back, err := s.Overlaps(ctx, "sam", []string{"dave"}, "2024-01-01")
+	must(t, err)
+	if y := back["dave"].All["films"]; !near(y.Both, x.Both) {
+		t.Errorf("not symmetric: %v and %v", x.Both, y.Both)
+	}
+
+	at, _ := time.Parse(time.DateOnly, "2024-05-01")
+	for _, n := range []string{"dave", "sam"} {
+		_, err := s.SaveFeed(ctx, n, &letterboxd.Feed{Entries: []letterboxd.Entry{entry(n, "A", "", at)}})
+		must(t, err)
+	}
+	for since, want := range map[string]int{"2024-01-01": 1, "2025-01-01": 0} {
+		o, err := s.Overlaps(ctx, "dave", []string{"sam"}, since)
+		must(t, err)
+		if got := o["sam"].Recent["films"].Shared; got != want {
+			t.Errorf("since %s: %d recent films shared, want %d", since, got, want)
+		}
+	}
+}
+
+// Films saved before countries and stills were kept are fetched again, and stay
+// usable meanwhile and if TMDB has since dropped them.
+func TestMetaBackfill(t *testing.T) {
+	s, exec := storetest.OpenRaw(t)
+	must(t, s.Link(ctx, "1", "dave", "Dave"))
+	must(t, s.SaveExport(ctx, "dave", &letterboxd.Export{Watched: []letterboxd.Rated{{Film: letterboxd.Film{Title: "A"}}, {Film: letterboxd.Film{Title: "B"}}}}))
+	queue := func() []Film {
+		t.Helper()
+		fs, err := s.FilmsWithoutMeta(ctx, 10)
+		must(t, err)
+		return fs
+	}
+	for _, f := range queue() {
+		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Genres: []string{"War"}, Countries: []string{"Japan", "France"}, Backdrop: "/b.jpg"}))
+	}
+	if n := len(queue()); n != 0 {
+		t.Fatalf("%d films still queued", n)
+	}
+	lib, err := s.Library(ctx, "dave")
+	must(t, err)
+	if f := lib[0]; len(f.Countries) != 2 || f.Backdrop != "/b.jpg" {
+		t.Errorf("%+v", f)
+	}
+	exec(`UPDATE SCHEMA.films SET countries = NULL, backdrop = NULL`)
+	old := queue()
+	if len(old) != 2 || !old[0].HasMeta || len(old[0].Genres) != 1 {
+		t.Fatalf("old films: %+v", old)
+	}
+	for _, f := range old {
+		must(t, s.SaveMeta(ctx, f.ID, nil))
+	}
+	f, err := s.Film(ctx, old[0].ID)
+	must(t, err)
+	if n := len(queue()); n != 0 || !f.HasMeta {
+		t.Errorf("%d still queued, details kept: %v", n, f.HasMeta)
 	}
 }
 

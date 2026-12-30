@@ -140,6 +140,10 @@ func connect(ctx context.Context, open func() error) error {
 }
 
 func (b *Bot) handleInteraction(ctx context.Context, i *discordgo.InteractionCreate) {
+	if i.Type == discordgo.InteractionMessageComponent {
+		b.handleClick(ctx, i)
+		return
+	}
 	if i.Type != discordgo.InteractionApplicationCommand {
 		return
 	}
@@ -171,11 +175,7 @@ func (b *Bot) handleInteraction(ctx context.Context, i *discordgo.InteractionCre
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	r := b.execute(cmd, &call{ctx: ctx, guildID: i.GuildID, userID: user.ID, args: args, file: file}, func() bool { return manager })
-	edit := &discordgo.WebhookEdit{Content: &r.text, AllowedMentions: noMentions(), Files: r.files()}
-	if e := r.embeds(); e != nil {
-		edit.Embeds = &e
-	}
-	if _, err := b.dg.InteractionResponseEdit(i.Interaction, edit); err != nil {
+	if _, err := b.dg.InteractionResponseEdit(i.Interaction, r.edit()); err != nil {
 		slog.Error("replying", "command", cmd.name, "err", err)
 	}
 }
@@ -199,7 +199,8 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 	}
 	answer := func(r *reply) {
 		msg := &discordgo.MessageSend{
-			Content: r.text, Embeds: r.embeds(), Files: r.files(), AllowedMentions: noMentions(), Reference: m.SoftReference(),
+			Content: r.text, Embeds: r.embeds(), Files: r.files(), Components: r.components(),
+			AllowedMentions: noMentions(), Reference: m.SoftReference(),
 		}
 		if err := b.send(m.ChannelID, msg); err != nil {
 			slog.Error("replying", "command", cmd.name, "err", err)
@@ -236,13 +237,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 }
 
 // execute applies the shared rules and always returns something to say.
-func (b *Bot) execute(cmd *command, c *call, manager func() bool) (r *reply) {
-	defer func() {
-		if p := recover(); p != nil {
-			slog.Error("command panicked", "command", cmd.name, "panic", p, "stack", string(debug.Stack()))
-			r = &reply{text: "Something went wrong on my side."}
-		}
-	}()
+func (b *Bot) execute(cmd *command, c *call, manager func() bool) *reply {
 	switch {
 	case !b.allow(c.userID):
 		return &reply{text: "One moment, you're going a little fast."}
@@ -258,14 +253,25 @@ func (b *Bot) execute(cmd *command, c *call, manager func() bool) (r *reply) {
 			slog.Error("recording member", "err", err)
 		}
 	}
+	return b.run(cmd, c)
+}
+
+// run turns whatever goes wrong in a command into a reply.
+func (b *Bot) run(cmd *command, c *call) (r *reply) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("command panicked", "command", cmd.name, "panic", p, "stack", string(debug.Stack()))
+			r = &reply{text: "Something went wrong on my side.", failed: true}
+		}
+	}()
 	r, err := cmd.run(b, c)
 	var ue userError
 	switch {
 	case errors.As(err, &ue):
-		return &reply{text: ue.Error()}
+		return &reply{text: ue.Error(), failed: true}
 	case err != nil:
 		slog.Error("command failed", "command", cmd.name, "err", err)
-		return &reply{text: "Something went wrong on my side."}
+		return &reply{text: "Something went wrong on my side.", failed: true}
 	}
 	return r
 }
@@ -292,6 +298,17 @@ func (r *reply) embeds() []*discordgo.MessageEmbed {
 		r.embed.Color = green
 	}
 	return []*discordgo.MessageEmbed{r.embed}
+}
+
+func (r *reply) edit() *discordgo.WebhookEdit {
+	e := &discordgo.WebhookEdit{Content: &r.text, AllowedMentions: noMentions(), Files: r.files()}
+	if em := r.embeds(); em != nil {
+		e.Embeds = &em
+	}
+	if c := r.components(); c != nil {
+		e.Components = &c
+	}
+	return e
 }
 
 func (r *reply) files() []*discordgo.File {

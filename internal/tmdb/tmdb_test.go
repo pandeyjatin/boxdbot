@@ -19,7 +19,7 @@ func TestFindPrefersExactTitleAndYear(t *testing.T) {
 		case "/search/movie":
 			w.Write([]byte(`{"results":[{"id":1,"title":"Heat Wave","release_date":"1995-01-01"},{"id":2,"title":"Heat","release_date":"1995-12-15"}]}`))
 		case "/movie/2":
-			w.Write([]byte(`{"id":2,"title":"Heat","release_date":"1995-12-15","runtime":170,"vote_count":9000,"genres":[{"name":"Crime"}],"credits":{"cast":[{"name":"Al Pacino"}],"crew":[{"name":"Michael Mann","job":"Director"},{"name":"X","job":"Editor"}]}}`))
+			w.Write([]byte(`{"id":2,"title":"Heat","release_date":"1995-12-15","runtime":170,"vote_count":9000,"genres":[{"name":"Crime"}],"backdrop_path":"/still.jpg","production_countries":[{"name":"United States of America"}],"credits":{"cast":[{"name":"Al Pacino"}],"crew":[{"name":"Michael Mann","job":"Director"},{"name":"X","job":"Editor"}]}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -31,7 +31,8 @@ func TestFindPrefersExactTitleAndYear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.ID != 2 || d.Year != 1995 || d.Runtime != 170 || len(d.Directors) != 1 || d.Directors[0] != "Michael Mann" || d.Genres[0] != "Crime" {
+	if d.ID != 2 || d.Year != 1995 || d.Runtime != 170 || len(d.Directors) != 1 || d.Directors[0] != "Michael Mann" || d.Genres[0] != "Crime" ||
+		d.Backdrop != "/still.jpg" || len(d.Countries) != 1 || d.Countries[0] != "United States" {
 		t.Errorf("%+v", d)
 	}
 	bad := New("wrong")
