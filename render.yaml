@@ -1,0 +1,17 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web # the only service type with a free plan
+    name: boxdbot
+    runtime: docker
+    plan: free
+    region: singapore # or ohio, virginia, frankfurt, singapore; pick the one nearest your database, it can't be changed later
+    healthCheckPath: /healthz
+    envVars:
+      - key: DISCORD_TOKEN
+        sync: false # Render asks for the value
+      - key: TMDB_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: POLL_MINUTES
+        value: "30"

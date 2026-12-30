@@ -1,0 +1,217 @@
+// Package tmdb fetches film metadata from The Movie Database.
+package tmdb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	ErrNotFound    = errors.New("not on TMDB")
+	ErrRateLimited = errors.New("TMDB rate limit reached")
+	ErrAuth        = errors.New("TMDB rejected the key")
+)
+
+type Details struct {
+	ID        int
+	Type      string
+	Title     string
+	Year      int
+	Poster    string // path, see ImageURL
+	Genres    []string
+	Directors []string
+	Actors    []string
+	Runtime   int
+	Votes     int
+	Overview  string
+}
+
+type Client struct {
+	HTTP *http.Client
+	Base string
+	key  string
+}
+
+func New(key string) *Client {
+	return &Client{HTTP: &http.Client{Timeout: 15 * time.Second}, Base: "https://api.themoviedb.org/3", key: key}
+}
+
+func (c *Client) Enabled() bool { return c != nil && c.key != "" }
+
+// ImageURL turns a poster path into a URL. Size is one of TMDB's, such as w342.
+func ImageURL(path, size string) string {
+	if path == "" {
+		return ""
+	}
+	return "https://image.tmdb.org/t/p/" + size + path
+}
+
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	if q == nil {
+		q = url.Values{}
+	}
+	bearer := strings.HasPrefix(c.key, "eyJ") // v4 tokens are JWTs
+	if !bearer {
+		q.Set("api_key", c.key)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	if bearer {
+		req.Header.Set("Authorization", "Bearer "+c.key)
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		// url.Error includes the full URL, which would put the key in logs.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("TMDB request failed: %w", err)
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		return json.NewDecoder(res.Body).Decode(out)
+	case http.StatusNotFound:
+		return ErrNotFound
+	case http.StatusTooManyRequests:
+		return ErrRateLimited
+	case http.StatusUnauthorized:
+		return ErrAuth
+	}
+	return fmt.Errorf("TMDB returned HTTP %d", res.StatusCode)
+}
+
+type searchResult struct {
+	ID       int    `json:"id"`
+	Title    string `json:"title"`
+	Name     string `json:"name"`
+	Released string `json:"release_date"`
+	Aired    string `json:"first_air_date"`
+}
+
+func (s searchResult) title() string { return s.Title + s.Name }
+func (s searchResult) year() int     { return yearOf(s.Released + s.Aired) }
+
+func yearOf(date string) int {
+	if len(date) < 4 {
+		return 0
+	}
+	y, _ := strconv.Atoi(date[:4])
+	return y
+}
+
+func (c *Client) search(ctx context.Context, kind, title string, year int) (int, error) {
+	q := url.Values{"query": {title}}
+	if year > 0 {
+		if kind == "movie" {
+			q.Set("year", strconv.Itoa(year))
+		} else {
+			q.Set("first_air_date_year", strconv.Itoa(year))
+		}
+	}
+	var out struct {
+		Results []searchResult `json:"results"`
+	}
+	if err := c.get(ctx, "/search/"+kind, q, &out); err != nil {
+		return 0, err
+	}
+	if len(out.Results) == 0 {
+		return 0, ErrNotFound
+	}
+	// Results come by relevance; prefer an exact title from the right year.
+	best, bestScore := out.Results[0].ID, -1
+	for _, r := range out.Results {
+		score := 0
+		if strings.EqualFold(r.title(), title) {
+			score += 2
+		}
+		if year > 0 && r.year() == year {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = r.ID, score
+		}
+	}
+	return best, nil
+}
+
+// Find looks a film up by title and year, trying TV when no movie matches.
+func (c *Client) Find(ctx context.Context, title string, year int) (*Details, error) {
+	for _, kind := range []string{"movie", "tv"} {
+		id, err := c.search(ctx, kind, title, year)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return c.Get(ctx, kind, id)
+	}
+	return nil, ErrNotFound
+}
+
+func (c *Client) Get(ctx context.Context, kind string, id int) (*Details, error) {
+	if kind != "tv" {
+		kind = "movie"
+	}
+	type named struct {
+		Name string `json:"name"`
+		Job  string `json:"job"`
+	}
+	var out struct {
+		searchResult
+		Poster   string  `json:"poster_path"`
+		Overview string  `json:"overview"`
+		Runtime  int     `json:"runtime"`
+		Episodes int     `json:"number_of_episodes"`
+		EpTimes  []int   `json:"episode_run_time"`
+		Votes    int     `json:"vote_count"`
+		Genres   []named `json:"genres"`
+		Creators []named `json:"created_by"`
+		Credits  struct {
+			Cast []named `json:"cast"`
+			Crew []named `json:"crew"`
+		} `json:"credits"`
+	}
+	err := c.get(ctx, fmt.Sprintf("/%s/%d", kind, id), url.Values{"append_to_response": {"credits"}}, &out)
+	if err != nil {
+		return nil, err
+	}
+	d := &Details{
+		ID: out.ID, Type: kind, Title: out.title(), Year: out.year(), Poster: out.Poster,
+		Runtime: out.Runtime, Votes: out.Votes, Overview: out.Overview,
+	}
+	if kind == "tv" && len(out.EpTimes) > 0 {
+		d.Runtime = out.EpTimes[0] * out.Episodes
+	}
+	for _, g := range out.Genres {
+		d.Genres = append(d.Genres, g.Name)
+	}
+	for _, p := range out.Credits.Crew {
+		if p.Job == "Director" {
+			d.Directors = append(d.Directors, p.Name)
+		}
+	}
+	if len(d.Directors) == 0 {
+		for _, p := range out.Creators {
+			d.Directors = append(d.Directors, p.Name)
+		}
+	}
+	for i, p := range out.Credits.Cast {
+		if i == 8 {
+			break
+		}
+		d.Actors = append(d.Actors, p.Name)
+	}
+	return d, nil
+}
