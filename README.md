@@ -1,10 +1,10 @@
 # boxdbot
 
-A Discord bot for Letterboxd members, in the spirit of .fmbot. Every command works as `/name` and `.name`.
+A Discord bot for Letterboxd members, in the spirit of .fmbot. Every command works as `/name` and `b.name`. Set `PREFIX` to use something other than `b.`.
 
 ## Setup
 
-1. Create an app at <https://discord.com/developers/applications>. Under **Bot**, copy the token and turn on **Message Content Intent** (the `.` commands need it, and the bot won't connect without it).
+1. Create an app at <https://discord.com/developers/applications>. Under **Bot**, copy the token and turn on **Message Content Intent** (the `b.` commands need it, and the bot won't connect without it).
 2. Get a free TMDB key at <https://www.themoviedb.org/settings/api>. Without one the bot runs, but has no iceberg, runtimes, genres or posters.
 3. Create a free Postgres database at <https://supabase.com>. Under **Connect**, copy the **Session pooler** string (port 5432) and put your database password in it. If the password has symbols, percent-encode them, or reset it to letters and digits.
 4. `cp .env.example .env` and fill in `DISCORD_TOKEN`, `TMDB_KEY` and `DATABASE_URL`.
@@ -37,7 +37,7 @@ Things to know:
 | `profile`, `recent`, `review`, `top` | A member's stats, latest logs, latest review and rankings |
 | `affinity` | Who in the server shares your taste |
 | `taste @user` | Detailed comparison: shared favourites, disagreements, directors, genres |
-| `iceberg` | Films from blockbusters down to deep cuts |
+| `iceberg [month\|6months\|year\|all]` | Films from blockbusters down to deep cuts |
 | `receipt [week\|month\|year\|all]` | A receipt of watched films |
 | `grid [recent\|top] [2-5]` | Poster collage |
 | `film <title>` | Film details and who in the server has seen it |
@@ -75,3 +75,8 @@ TEST_DATABASE_URL=postgres://postgres:pw@127.0.0.1:55432/postgres go test ./...
 
 Set `DEV_GUILD_ID` to register slash commands in one server only.
 `RENDER_DIR=/some/dir go test ./internal/render` keeps the sample images.
+
+## Credits
+
+- Iceberg photo: [Uwe Kils (iceberg) and Wiska Bodo (sky)](https://commons.wikimedia.org/wiki/File:Iceberg.jpg), [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/), cropped. Iceberg pictures the bot makes are under the same licence.
+- Fira Sans font: SIL Open Font License, see `internal/render/fonts/OFL.txt`.

@@ -108,9 +108,10 @@ func noMentions() *discordgo.MessageAllowedMentions {
 }
 
 var (
-	userRe    = regexp.MustCompile(`^<@!?(\d+)>$`)
-	roleRe    = regexp.MustCompile(`^<@&(\d+)>$`)
-	channelRe = regexp.MustCompile(`^<#(\d+)>$`)
+	userRe      = regexp.MustCompile(`^<@!?(\d+)>$`)
+	roleRe      = regexp.MustCompile(`^<@&(\d+)>$`)
+	sixMonthsRe = regexp.MustCompile(`(?i)\b6 ?(?:months?|mo?)\b`)
+	channelRe   = regexp.MustCompile(`^<#(\d+)>$`)
 )
 
 // parseArgs assigns the words of a prefix command to its options by shape, so
@@ -125,6 +126,11 @@ func parseArgs(c *command, words []string) (map[string]string, error) {
 			}
 		}
 		return false
+	}
+	for _, o := range c.opts {
+		if slices.Contains(o.choices, "6months") {
+			words = strings.Fields(sixMonthsRe.ReplaceAllString(strings.Join(words, " "), "6months"))
+		}
 	}
 	var rest []string
 	for _, w := range words {

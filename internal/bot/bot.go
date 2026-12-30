@@ -184,8 +184,12 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 	if m.Author == nil || m.Author.Bot || m.WebhookID != "" {
 		return
 	}
-	body, ok := strings.CutPrefix(m.Content, b.cfg.Prefix)
-	if !ok || body == "" || strings.TrimLeft(body, " \n\t") != body {
+	n := len(b.cfg.Prefix)
+	if len(m.Content) <= n || !strings.EqualFold(m.Content[:n], b.cfg.Prefix) { // phones capitalise the first letter
+		return
+	}
+	body := m.Content[n:]
+	if strings.TrimLeft(body, " \n\t") != body {
 		return
 	}
 	words := strings.Fields(body)
@@ -287,9 +291,6 @@ func (r *reply) embeds() []*discordgo.MessageEmbed {
 	if r.embed.Color == 0 {
 		r.embed.Color = green
 	}
-	if r.image != nil {
-		r.embed.Image = &discordgo.MessageEmbedImage{URL: "attachment://boxdbot.png"}
-	}
 	return []*discordgo.MessageEmbed{r.embed}
 }
 
@@ -297,7 +298,9 @@ func (r *reply) files() []*discordgo.File {
 	if r.image == nil {
 		return nil
 	}
-	return []*discordgo.File{{Name: "boxdbot.png", ContentType: "image/png", Reader: bytes.NewReader(r.image)}}
+	kind := http.DetectContentType(r.image)
+	name := "boxdbot." + strings.TrimPrefix(kind, "image/")
+	return []*discordgo.File{{Name: name, ContentType: kind, Reader: bytes.NewReader(r.image)}}
 }
 
 // ---- Discord lookups ----

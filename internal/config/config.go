@@ -30,7 +30,7 @@ func Load() (Config, error) {
 	c := Config{
 		Token:       strings.TrimSpace(os.Getenv("DISCORD_TOKEN")),
 		TMDBKey:     strings.TrimSpace(os.Getenv("TMDB_KEY")),
-		Prefix:      get("PREFIX", "."),
+		Prefix:      get("PREFIX", "b."),
 		DatabaseURL: strings.TrimSpace(os.Getenv("DATABASE_URL")),
 		Port:        strings.TrimSpace(os.Getenv("PORT")),
 		DevGuildID:  strings.TrimSpace(os.Getenv("DEV_GUILD_ID")),

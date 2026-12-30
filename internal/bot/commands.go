@@ -47,7 +47,8 @@ func commands() []*command {
 		{name: "affinity", aliases: []string{"aff"}, desc: "Find who here shares your taste, or score one person", guild: true, opts: []option{other}, run: (*Bot).affinity},
 		{name: "taste", aliases: []string{"t", "compare"}, desc: "Compare your taste with someone in detail", guild: true,
 			opts: []option{{name: "user", desc: "Who to compare with", kind: optUser, required: true}}, run: (*Bot).taste},
-		{name: "iceberg", aliases: []string{"ice"}, desc: "Draw a film iceberg, from blockbusters to deep cuts", opts: []option{who}, run: (*Bot).iceberg},
+		{name: "iceberg", aliases: []string{"ice"}, desc: "Draw a film iceberg, from blockbusters to deep cuts", opts: []option{
+			{name: "period", desc: "Defaults to all time", kind: optChoice, choices: []string{"month", "6months", "year", "all"}}, who}, run: (*Bot).iceberg},
 		{name: "receipt", aliases: []string{"rcpt"}, desc: "Print a receipt of watched films", opts: []option{
 			{name: "period", desc: "Defaults to month", kind: optChoice, choices: []string{"week", "month", "year", "all"}}, who}, run: (*Bot).receipt},
 		{name: "grid", aliases: []string{"chart", "c"}, desc: "Make a poster collage", opts: []option{
@@ -538,7 +539,13 @@ func (b *Bot) iceberg(c *call) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	lib, err := b.library(c.ctx, u)
+	period := c.or("period", "all")
+	var lib []store.LibraryFilm
+	if period == "all" {
+		lib, err = b.library(c.ctx, u)
+	} else {
+		lib, err = b.watchedSince(c.ctx, u, lookback(period, time.Now()))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -554,11 +561,50 @@ func (b *Bot) iceberg(c *call) (*reply, error) {
 	if known == 0 {
 		return nil, errNoMeta
 	}
-	img, err := render.Iceberg(u.Username, names)
+	label := map[string]string{"month": "Last month", "6months": "Last 6 months", "year": "Last year", "all": "All time"}[period]
+	img, err := render.Iceberg(u.Username, label, names)
 	if err != nil {
 		return nil, err
 	}
-	return &reply{image: img, embed: &discordgo.MessageEmbed{Author: byline(u), Footer: partial(u)}}, nil
+	return picture(u, "film iceberg", img), nil
+}
+
+// lookback is the start of a period that ends today, unlike since, which starts
+// with the calendar month or year.
+func lookback(period string, now time.Time) string {
+	months := map[string]int{"month": 1, "6months": 6, "year": 12}[period]
+	return now.AddDate(0, -months, 0).Format(time.DateOnly)
+}
+
+// watchedSince lists the films logged since a date, each once.
+func (b *Bot) watchedSince(ctx context.Context, u store.User, from string) ([]store.LibraryFilm, error) {
+	b.refresh(ctx, u.Username)
+	es, err := b.store.Entries(ctx, u.Username, store.EntryFilter{Since: from})
+	if err != nil {
+		return nil, err
+	}
+	if len(es) == 0 {
+		return nil, sorry("`%s` has nothing logged for that period.", u.Username)
+	}
+	var lib []store.LibraryFilm
+	seen := map[int64]bool{}
+	for _, e := range es { // newest first, so a rewatch's rating wins
+		if !seen[e.ID] {
+			seen[e.ID] = true
+			lib = append(lib, store.LibraryFilm{Film: e.Film, Rating: e.Rating, Liked: e.Liked})
+		}
+	}
+	return lib, nil
+}
+
+// picture is a reply whose image stands on its own. Discord shows it larger than
+// one inside an embed.
+func picture(u store.User, what string, img []byte) *reply {
+	text := fmt.Sprintf("**[%s](<%s>)** · %s", escape(byline(u).Name), accountURL(u.Username), what)
+	if f := partial(u); f != nil {
+		text += "\n-# " + escape(f.Text)
+	}
+	return &reply{text: text, image: img}
 }
 
 // since is the first day of a period that includes now.
@@ -613,7 +659,7 @@ func (b *Bot) receipt(c *call) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &reply{image: img, embed: &discordgo.MessageEmbed{Author: byline(u), Footer: partial(u)}}, nil
+	return picture(u, "receipt", img), nil
 }
 
 func (b *Bot) grid(c *call) (*reply, error) {
@@ -678,7 +724,7 @@ func (b *Bot) grid(c *call) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &reply{image: img, embed: &discordgo.MessageEmbed{Author: byline(u), Title: strings.ToUpper(of[:1]) + of[1:] + " films"}}, nil
+	return picture(u, of+" films", img), nil
 }
 
 // ---- films ----

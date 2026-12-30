@@ -225,7 +225,7 @@ func TestCommands(t *testing.T) {
 	w.expect("1", "watchlist", "no watchlist")
 	w.expect("1", "recent nonsense", "didn't understand")
 	w.expect("1", "help", ".receipt [week|month|year|all] [@user]")
-	for _, l := range []string{"iceberg", "receipt all", "receipt week <@2>", "grid", "grid top 2"} {
+	for _, l := range []string{"iceberg", "iceberg month", "iceberg 6 months <@2>", "iceberg 6m", "iceberg year", "receipt all", "receipt week <@2>", "grid", "grid top 2"} {
 		if r := w.expect("1", l); r.image == nil {
 			t.Errorf("%s: no image: %s", l, r.all())
 		}
@@ -356,7 +356,18 @@ func TestDiscordEntryPoints(t *testing.T) {
 			t.Errorf("%q got an answer", s)
 		}
 	}
-	msg(".import", &discordgo.MessageAttachment{URL: "http://127.0.0.1:1/"})
+	w.cfg.Prefix = "b."
+	for _, s := range []string{"b.recent", "B.recent"} {
+		if msg(s); len(w.sent) != 1 {
+			t.Errorf("%q: %d answers", s, len(w.sent))
+		}
+	}
+	for _, s := range []string{".recent", "b.", "b", "be.recent"} {
+		if msg(s); len(w.sent) != 0 {
+			t.Errorf("%q got an answer", s)
+		}
+	}
+	msg("b.import", &discordgo.MessageAttachment{URL: "http://127.0.0.1:1/"})
 	if len(w.sent) != 1 || !strings.Contains(w.sent[0].Content, "/import") || !strings.HasPrefix(w.calls[0], "DELETE") {
 		t.Errorf("public import: %+v %v", w.sent, w.calls)
 	}
@@ -370,7 +381,7 @@ func TestDiscordEntryPoints(t *testing.T) {
 			{Name: "period", Type: discordgo.ApplicationCommandOptionString, Value: "all"}}},
 	}})
 	if len(w.calls) != 2 || !strings.Contains(w.calls[0], `"type":5`) || !strings.HasPrefix(w.calls[1], "PATCH") ||
-		!strings.Contains(w.calls[1], "attachment://boxdbot.png") || !strings.Contains(w.calls[1], "\x89PNG") {
+		!strings.Contains(w.calls[1], `filename="boxdbot.png"`) || !strings.Contains(w.calls[1], "\x89PNG") {
 		t.Errorf("slash command: %d calls", len(w.calls))
 	}
 }
@@ -421,5 +432,14 @@ func TestConnectStopsOnBadSettings(t *testing.T) {
 	err := connect(ctx, func() error { tries++; cancel(); return io.ErrUnexpectedEOF })
 	if err == nil || tries != 1 {
 		t.Errorf("cancelled: %v after %d tries", err, tries)
+	}
+}
+
+func TestLookback(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	for p, want := range map[string]string{"month": "2026-11-30", "6months": "2026-06-30", "year": "2025-12-30"} {
+		if got := lookback(p, now); got != want {
+			t.Errorf("%s: %q", p, got)
+		}
 	}
 }
