@@ -11,9 +11,7 @@
 :root { color-scheme: dark; --bg: #14181c; --card: #1f262d; --line: #35414d; --text: #e8eef4; --soft: #9ab0c4; --green: #00e054; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
-.hero { position: relative; isolation: isolate; overflow: hidden; min-height: min(86vh, 1000px); min-height: min(86svh, 1000px); display: grid; place-items: center; padding: 48px 16px; text-align: center; }
-.wall { position: absolute; inset: 0; z-index: -2; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(110px, 10%), 1fr)); align-content: start; gap: 4px; }
-.wall img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; background: var(--card); }
+.hero { position: relative; isolation: isolate; background: url(/collage.webp) top center / max(100%, 1200px) no-repeat; min-height: min(86vh, 1000px); min-height: min(86svh, 1000px); display: grid; place-items: center; padding: 48px 16px; text-align: center; }
 .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background:
   linear-gradient(transparent 55%, var(--bg)),
   radial-gradient(ellipse 620px 340px at center, rgb(20 24 28 / .9), transparent),
@@ -41,10 +39,6 @@ footer p { margin: 16px 0 0; }
 </head>
 <body>
 <header class="hero">
-  <div class="wall" aria-hidden="true">
-    {{range .Posters}}<img src="{{image . "w185"}}" srcset="{{image . "w185"}} 1x, {{image . "w342"}} 2x" alt="" width="185" height="278" loading="lazy">
-    {{end}}
-  </div>
   <div>
     <h1>boxdbot</h1>
     <p>Your server's Letterboxd diaries, in Discord.</p>
