@@ -100,6 +100,12 @@ CREATE TABLE IF NOT EXISTS guilds (
 	feed_mode    TEXT NOT NULL DEFAULT 'off',
 	feed_role    TEXT NOT NULL DEFAULT ''
 );
+-- Servers the owner turned the bot off in. Apart from guilds, because this has to
+-- outlast the bot being removed and invited again.
+CREATE TABLE IF NOT EXISTS guilds_off (
+	guild_id TEXT PRIMARY KEY,
+	name     TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS follows (
 	guild_id    TEXT NOT NULL,
 	follower_id TEXT NOT NULL,
@@ -299,7 +305,7 @@ func (s *Store) Leave(ctx context.Context, guildID, discordID string) error {
 	})
 }
 
-// ForgetGuild removes a server's settings and memberships.
+// ForgetGuild removes a server's settings and memberships, but not that it is turned off.
 func (s *Store) ForgetGuild(ctx context.Context, guildID string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range []string{"guild_users", "follows", "guilds"} {
@@ -1004,6 +1010,44 @@ func (s *Store) SaveMeta(ctx context.Context, filmID int64, d *tmdb.Details) err
 		d.ID, d.Type, d.Poster, strings.Join(d.Genres, listSep), strings.Join(d.Directors, listSep),
 		strings.Join(d.Actors, listSep), d.Overview, d.Runtime, d.Votes, strings.Join(d.Countries, listSep), d.Backdrop, filmID)
 	return err
+}
+
+// ---- dashboard ----
+
+// GuildsOff lists the servers the bot is turned off in: their names by ID.
+func (s *Store) GuildsOff(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT guild_id, name FROM guilds_off`)
+	out := map[string]string{}
+	_, err = collect(rows, err, func(r *sql.Rows) (_ struct{}, err error) {
+		var id, name string
+		err = r.Scan(&id, &name)
+		out[id] = name
+		return
+	})
+	return out, err
+}
+
+func (s *Store) SetGuildOff(ctx context.Context, guildID, name string, off bool) error {
+	q, args := `DELETE FROM guilds_off WHERE guild_id = $1`, []any{guildID}
+	if off {
+		q, args = `INSERT INTO guilds_off (guild_id, name) VALUES ($1, $2) ON CONFLICT (guild_id) DO UPDATE SET name = excluded.name`, []any{guildID, name}
+	}
+	_, err := s.db.ExecContext(ctx, q, args...)
+	return err
+}
+
+// LinkedCounts is the number of linked members the bot has met in each server.
+func (s *Store) LinkedCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT guild_id, count(*) FROM guild_users GROUP BY guild_id`)
+	out := map[string]int{}
+	_, err = collect(rows, err, func(r *sql.Rows) (_ struct{}, err error) {
+		var id string
+		var n int
+		err = r.Scan(&id, &n)
+		out[id] = n
+		return
+	})
+	return out, err
 }
 
 // ---- feeds ----

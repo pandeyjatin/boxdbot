@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>boxdbot dashboard</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f8, #14181c);
+  --card: light-dark(#fff, #1f262d);
+  --line: light-dark(#d5dce3, #35414d);
+  --text: light-dark(#18212a, #e8eef4);
+  --soft: light-dark(#566472, #9ab0c4);
+  --on: light-dark(#00752c, #00e054);
+  --off: light-dark(#9a4a00, #ff9d3d);
+  --bad: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; }
+header b { font-size: 18px; }
+h1 { margin: 0; font-size: 32px; line-height: 1.2; }
+.soft { color: var(--soft); margin: 4px 0 0; }
+.problem { color: var(--bad); border: 1px solid; border-radius: 8px; padding: 10px 14px; margin: 0 0 24px; }
+ul { list-style: none; margin: 24px 0 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 14px 16px; }
+li + li { border-top: 1px solid var(--line); }
+.icon { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--line); display: grid; place-items: center; font-weight: 600; }
+.name { flex: 1 1 200px; min-width: 0; }
+.name b { display: block; overflow-wrap: anywhere; }
+.name span { color: var(--soft); font-size: 14px; }
+.state { font-size: 14px; font-weight: 600; color: var(--on); }
+.state.is-off { color: var(--off); }
+button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; background: transparent; }
+button { cursor: pointer; }
+button:hover { border-color: var(--soft); }
+button.main { background: #00e054; border-color: #00e054; color: #10261a; font-weight: 600; }
+button.danger { color: var(--bad); border-color: currentColor; }
+:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
+details { flex-basis: 100%; padding-left: 58px; font-size: 14px; color: var(--soft); }
+summary { cursor: pointer; width: fit-content; }
+details p { margin: 8px 0 12px; }
+.login { max-width: 340px; margin: 12vh auto 0; }
+.login label { display: block; margin: 24px 0 6px; }
+.login input { width: 100%; background: var(--card); margin-bottom: 14px; }
+.login button { width: 100%; }
+.login .problem { margin: 20px 0 0; }
+@media (max-width: 520px) { details { padding-left: 0; } }
+</style>
+</head>
+<body>
+<main>
+{{if .Login}}
+<form class="login" method="post" action="/dashboard/login">
+  <h1>boxdbot</h1>
+  {{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
+  <label for="password">Dashboard password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+  <button class="main">Log in</button>
+</form>
+{{else}}
+<header>
+  <b>boxdbot</b>
+  <form method="post" action="/dashboard/logout"><button>Log out</button></form>
+</header>
+{{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
+{{if .Connected}}
+<h1>On {{.Here}} {{if eq .Here 1}}server{{else}}servers{{end}}</h1>
+<p class="soft">{{if .Off}}Turned off in {{.Off}} of them{{else if .Here}}Turned on in all of them{{else}}Invite the bot to a server and it will show up here{{end}}</p>
+{{else}}
+<h1>Not connected to Discord yet</h1>
+<p class="soft">Reload this page in a minute. The bot keeps trying, and its log says why if it can't connect.</p>
+{{end}}
+{{if .Servers}}
+<ul>
+{{range .Servers}}
+<li>
+  {{if .Icon}}<img class="icon" src="{{.Icon}}" alt="" width="44" height="44">{{else}}<span class="icon" aria-hidden="true">{{.Initial}}</span>{{end}}
+  <div class="name"><b>{{.Name}}</b>
+    <span>{{if .Here}}{{.Members}} {{if eq .Members 1}}member{{else}}members{{end}}, {{.Linked}} linked{{else}}The bot isn't in this server, and stays off if it is invited again{{end}}</span></div>
+  <span class="state{{if .Off}} is-off{{end}}">{{if .Off}}Off{{else}}On{{end}}</span>
+  <form method="post" action="/dashboard/server">
+    <input type="hidden" name="server" value="{{.ID}}">
+    {{if .Off}}<button class="main" name="do" value="on" aria-label="Turn on in {{.Name}}">Turn on</button>
+    {{else}}<button name="do" value="off" aria-label="Turn off in {{.Name}}">Turn off</button>{{end}}
+  </form>
+  {{if .Here}}
+  <details>
+    <summary>Leave server</summary>
+    <p>The bot leaves {{.Name}} and forgets its feed settings, follows and member list. People keep their linked accounts. Someone there has to invite the bot to bring it back{{if .Off}}, and it stays off until you turn it on{{else}}; turn it off first if it should stay quiet even then{{end}}.</p>
+    <form method="post" action="/dashboard/server">
+      <input type="hidden" name="server" value="{{.ID}}">
+      <button class="danger" name="do" value="leave">Leave {{.Name}}</button>
+    </form>
+  </details>
+  {{end}}
+</li>
+{{end}}
+</ul>
+{{end}}
+{{end}}
+</main>
+</body>
+</html>

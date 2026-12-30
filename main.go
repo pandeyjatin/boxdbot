@@ -30,36 +30,39 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	web := http.NewServeMux()
+	web.HandleFunc("/", ping)
 	if cfg.Port != "" {
-		if err := servePing(cfg.Port); err != nil {
+		if err := serve(cfg.Port, web); err != nil {
 			return err
 		}
+	} else if cfg.DashboardPassword != "" {
+		slog.Warn("DASHBOARD_PASSWORD is set but PORT is not, so there is no dashboard")
 	}
 	st, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	if err := bot.Run(ctx, cfg, st); err != nil && ctx.Err() == nil {
+	if err := bot.Run(ctx, cfg, st, web); err != nil && ctx.Err() == nil {
 		return err
 	}
 	return nil
 }
 
-// servePing answers every request with "ok". Free web hosts need a listening port
-// and put a service to sleep unless something requests a page regularly.
-func servePing(port string) error {
+// ping answers "ok". Free web hosts need a listening port and put a service to
+// sleep unless something requests a page regularly.
+func ping(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain")
+	w.Write([]byte("ok\n"))
+}
+
+func serve(port string, h http.Handler) error {
 	ln, err := net.Listen("tcp", ":"+port)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		ReadTimeout: 10 * time.Second,
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "text/plain")
-			w.Write([]byte("ok\n"))
-		}),
-	}
-	go func() { slog.Error("ping page stopped", "err", srv.Serve(ln)) }()
+	srv := &http.Server{ReadTimeout: 10 * time.Second, Handler: h}
+	go func() { slog.Error("web server stopped", "err", srv.Serve(ln)) }()
 	return nil
 }

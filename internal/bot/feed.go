@@ -141,6 +141,9 @@ func (b *Bot) announce(ctx context.Context, username string, news []store.News) 
 			return
 		}
 		for _, g := range guilds {
+			if b.isOff(g) {
+				continue
+			}
 			feed, err := b.store.GuildFeed(ctx, g)
 			if err != nil {
 				slog.Error("announcing", "err", err)

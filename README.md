@@ -50,6 +50,17 @@ Things to know:
 | `announce on\|off` | Keep your own logs out of server feeds |
 | `unlink` | Remove your link and data |
 
+## Dashboard
+
+A page for the bot's owner at `/dashboard` lists the servers the bot is in, with their size and number of linked members. For each server you can:
+
+- **Turn off**: the bot stays in the server but ignores commands and posts nothing to its feed. Films logged meanwhile are not posted later. This lasts through restarts, and through being removed and invited again, until you turn it on.
+- **Leave server**: the bot leaves, and its settings for that server are deleted. Anyone who can add bots there may invite it back.
+
+It needs `DASHBOARD_PASSWORD`, at least 12 characters; without one there is no dashboard. On Render, `render.yaml` generates the password: find it under **Environment**, then open `https://<your-service>.onrender.com/dashboard`. Elsewhere also set `PORT` (with Docker, publish it with `-p`), and put HTTPS in front if the page can be reached from outside.
+
+Changing the password logs everyone out. Ten wrong passwords block logging in for up to ten minutes.
+
 ## Where the data comes from
 
 Letterboxd blocks bots from profile, film list and diary pages, and its terms prohibit scraping. The bot uses:

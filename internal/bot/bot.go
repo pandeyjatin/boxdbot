@@ -51,6 +51,7 @@ type Bot struct {
 	nextRequest  time.Time
 	blockedUntil time.Time
 	members      map[[2]string]time.Time // confirmed memberships
+	off          map[string]string       // names of servers the bot is turned off in, by ID
 }
 
 func newBot(cfg config.Config, st *store.Store) *Bot {
@@ -59,6 +60,7 @@ func newBot(cfg config.Config, st *store.Store) *Bot {
 		http:   &http.Client{Timeout: 30 * time.Second},
 		byName: map[string]*command{}, kick: make(chan struct{}, 1),
 		lastUse: map[string]time.Time{}, lastFetch: map[string]time.Time{}, members: map[[2]string]time.Time{},
+		off:     map[string]string{},
 		jumbles: jumbles{active: map[string]*jumble{}, recent: map[string][]int64{}},
 	}
 	for _, c := range commands() {
@@ -72,9 +74,14 @@ func newBot(cfg config.Config, st *store.Store) *Bot {
 	return b
 }
 
-// Run connects to Discord and blocks until ctx ends.
-func Run(ctx context.Context, cfg config.Config, st *store.Store) error {
+// Run connects to Discord and blocks until ctx ends. It adds the dashboard to web
+// if there is a password for it.
+func Run(ctx context.Context, cfg config.Config, st *store.Store, web *http.ServeMux) error {
 	b := newBot(cfg, st)
+	var err error
+	if b.off, err = st.GuildsOff(ctx); err != nil {
+		return err
+	}
 	dg, err := discordgo.New("Bot " + cfg.Token)
 	if err != nil {
 		return err
@@ -93,6 +100,11 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store) error {
 			slog.Error("forgetting server", "guild", g.ID, "err", err)
 		}
 	})
+	if cfg.DashboardPassword != "" {
+		d := b.dashboard()
+		web.Handle(dashboardURL, d)
+		web.Handle(dashboardURL+"/", d)
+	}
 	if err := connect(ctx, dg.Open); err != nil {
 		return err
 	}
@@ -143,6 +155,16 @@ func connect(ctx context.Context, open func() error) error {
 }
 
 func (b *Bot) handleInteraction(ctx context.Context, i *discordgo.InteractionCreate) {
+	if b.isOff(i.GuildID) { // Discord shows an error unless something answers
+		err := b.dg.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseChannelMessageWithSource,
+			Data: &discordgo.InteractionResponseData{Content: "I'm turned off in this server.", Flags: discordgo.MessageFlagsEphemeral},
+		})
+		if err != nil {
+			slog.Error("answering while off", "err", err)
+		}
+		return
+	}
 	if i.Type == discordgo.InteractionMessageComponent {
 		b.handleClick(ctx, i)
 		return
@@ -193,7 +215,7 @@ func (b *Bot) respond(ctx context.Context, i *discordgo.InteractionCreate, cmd *
 }
 
 func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
-	if m.Author == nil || m.Author.Bot || m.WebhookID != "" {
+	if m.Author == nil || m.Author.Bot || m.WebhookID != "" || b.isOff(m.GuildID) {
 		return
 	}
 	n := len(b.cfg.Prefix)

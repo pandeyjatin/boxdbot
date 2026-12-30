@@ -15,3 +15,5 @@ services:
         sync: false
       - key: POLL_MINUTES
         value: "30"
+      - key: DASHBOARD_PASSWORD
+        generateValue: true # Render makes one up; read it under Environment
