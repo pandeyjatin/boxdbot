@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"boxdbot/internal/store"
+
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -31,9 +33,9 @@ const (
 //go:embed dashboard.html
 var dashboardHTML string
 
-var dashboardPage = template.Must(template.New("dashboard").Parse(dashboardHTML))
+var dashboardPage = template.Must(template.New("dashboard").Funcs(template.FuncMap{"comma": comma, "count": count}).Parse(dashboardHTML))
 
-// dashboard is a page for the bot's owner that lists its servers.
+// dashboard is a page for the bot's owner with its servers and how much it is used.
 type dashboard struct {
 	b   *Bot
 	key []byte // signs login cookies
@@ -50,6 +52,7 @@ type serverRow struct {
 	Icon    string
 	Members int
 	Linked  int
+	Uses    int // commands in the last 30 days
 	Off     bool
 	Here    bool // false for one that is turned off and that the bot has left
 }
@@ -67,6 +70,40 @@ type dashboardView struct {
 	Connected bool
 	Servers   []serverRow
 	Here, Off int
+	Tiles     []tile // empty if the database can't be reached
+	Charts    []columns
+	Rankings  []bars
+}
+
+type tile struct{ Label, Value, Note string }
+
+// analyse fills in everything that comes from the database.
+func (v *dashboardView) analyse(a store.Analytics) {
+	for i := range v.Servers {
+		s := &v.Servers[i]
+		s.Linked, s.Uses = a.Linked[s.ID], a.Uses[s.ID]
+	}
+	counted := "Last 30 days"
+	if since := a.CountedFrom; !since.IsZero() && time.Since(since) < 30*24*time.Hour {
+		counted = "Counted since " + since.Format("2 January")
+	}
+	days := overTime(columns{Title: "Commands per day", Note: counted, Unit: "command", Head: "Day", Counts: "Commands"},
+		a.Days, 7, func(t time.Time) string { return t.Format("Mon 2 Jan") })
+	weeks := overTime(columns{Title: "Films logged per week", Note: "Diary logs of linked members, last 12 weeks", Unit: "log", Head: "Week", Counts: "Logs"},
+		a.Weeks, 3, func(t time.Time) string { return "Week of " + t.Format("2 Jan") })
+	v.Charts = []columns{weeks, days}
+	v.Rankings = []bars{
+		ranked(bars{Title: "Most seen films", Note: "By number of linked members", Empty: "No films yet."}, a.Popular, func(s string) string { return s }),
+		ranked(bars{Title: "Most used commands", Note: counted, Empty: "No commands counted yet."}, a.Commands, func(s string) string { return "/" + s }),
+	}
+	v.Tiles = []tile{
+		{"Linked members", comma(a.Users), comma(a.RecentUsers) + " new in 30 days, " + comma(a.Imported) + " with a full history"},
+		{"Active members", comma(a.Active), "Logged a film in 30 days"},
+		{"Different films", comma(a.Films), "Seen " + count(a.Seen, "time") + " in all"},
+		{"Diary logs", comma(a.Logs), comma(a.RecentLogs) + " in 30 days"},
+		{"Reviews", comma(a.Reviews), "Among those logs"},
+		{"Commands used", comma(days.Total), counted},
+	}
 }
 
 func (b *Bot) dashboard() http.Handler {
@@ -177,15 +214,14 @@ func (d *dashboard) show(w http.ResponseWriter, r *http.Request) {
 
 func (d *dashboard) list(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	v := dashboardView{Problem: problem}
-	linked, err := d.b.store.LinkedCounts(r.Context())
-	if err != nil {
-		slog.Error("counting linked members", "err", err)
-		status, v.Problem = http.StatusInternalServerError, "I couldn't reach the database, so the linked member counts are missing."
-	}
 	v.Servers, v.Connected = d.b.servers()
-	for i := range v.Servers {
-		s := &v.Servers[i]
-		s.Linked = linked[s.ID]
+	if a, err := d.b.store.Analytics(r.Context()); err == nil {
+		v.analyse(a)
+	} else {
+		slog.Error("reading analytics", "err", err)
+		status, v.Problem = http.StatusInternalServerError, strings.TrimSpace(problem+" I couldn't read the database, so the analytics are missing.")
+	}
+	for _, s := range v.Servers {
 		if s.Here {
 			v.Here++
 			if s.Off {

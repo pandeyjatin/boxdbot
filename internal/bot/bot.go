@@ -291,6 +291,9 @@ func (b *Bot) execute(cmd *command, c *call, manager func() bool) *reply {
 			slog.Error("recording member", "err", err)
 		}
 	}
+	if err := b.store.CountUse(c.ctx, c.guildID, cmd.name); err != nil {
+		slog.Error("counting command", "err", err)
+	}
 	return b.run(cmd, c)
 }
 

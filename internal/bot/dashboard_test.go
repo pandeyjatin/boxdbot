@@ -127,6 +127,56 @@ func TestDashboardLogin(t *testing.T) {
 	}
 }
 
+func TestAxisTop(t *testing.T) {
+	for n, want := range map[int]int{0: 2, 2: 2, 3: 4, 9: 10, 10: 10, 11: 20, 41: 60, 100: 100, 101: 200, 850: 1000, 2001: 4000} {
+		if got := axisTop(n); got != want {
+			t.Errorf("%d: got %d, want %d", n, got, want)
+		}
+	}
+	if comma(1) != "1" || comma(999) != "999" || comma(1000) != "1,000" || comma(1234567) != "1,234,567" {
+		t.Error(comma(1000), comma(1234567))
+	}
+}
+
+func TestDashboardAnalytics(t *testing.T) {
+	w := newWorld(t)
+	b := w.browser()
+	b.post("login", "password", testPassword)
+	got := b.get()
+	for _, s := range []string{"No films yet", "No commands counted yet", "Linked members"} { // nothing to divide by
+		if !strings.Contains(got, s) {
+			t.Errorf("empty: no %q in %s", s, got)
+		}
+	}
+	w.set("dave", item{1, "Heat &lt;3", 5, "great", time.Now()}, item{2, "Alien", 5, "", time.Now()})
+	w.set("sam", item{3, "Alien", 5, "", time.Now()})
+	w.expect("1", "link dave", "Linked")
+	w.expect("2", "link sam", "Linked")
+	w.do("1", "recent")
+	w.do("1", "recent")
+	got = b.get()
+	for _, s := range []string{
+		`<dt>Linked members</dt><dd class="value">2</dd><dd>2 new in 30 days, 0 with a full history</dd>`,
+		`<dt>Active members</dt><dd class="value">2</dd>`,
+		`<dt>Different films</dt><dd class="value">2</dd><dd>Seen 3 times in all</dd>`,
+		`<dt>Diary logs</dt><dd class="value">3</dd><dd>3 in 30 days</dd>`,
+		`<dt>Reviews</dt><dd class="value">1</dd>`,
+		`<dt>Commands used</dt><dd class="value">4</dd><dd>Counted since`,
+		`<dt>Alien (2001)</dt><dd><span class="track"><i style="width:100%"></i>2</span>`,
+		`<dt>Heat &lt;3 (2001)</dt><dd><span class="track"><i style="width:50%"></i>1</span>`,
+		`<dt>/link</dt><dd><span class="track"><i style="width:100%"></i>2</span>`, `<dt>/recent</dt>`,
+		`<b>4 commands</b>`, `<b>3 logs</b>`, `<i style="height:75%"></i>`,
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("no %q in %s", s, got)
+		}
+	}
+	w.store.Close()
+	if got := b.get(); !strings.Contains(got, "analytics are missing") || strings.Contains(got, "Linked members") {
+		t.Errorf("without a database: %s", got)
+	}
+}
+
 func TestDashboardServers(t *testing.T) {
 	w := newWorld(t)
 	b := w.browser()
@@ -143,7 +193,7 @@ func TestDashboardServers(t *testing.T) {
 	w.join(guild, "Film <Club>", 40)
 	w.join("901", "Big", 500)
 	got := b.get()
-	for _, s := range []string{"On 2 servers", "Turned on in all", "Film &lt;Club&gt;", "40 members, 1 linked", "500 members, 0 linked"} {
+	for _, s := range []string{"On 2 servers", "Turned on in all", "Film &lt;Club&gt;", "40 members, 1 linked, 2 commands in 30 days", "500 members, 0 linked, 0 commands in 30 days"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("no %q in %s", s, got)
 		}

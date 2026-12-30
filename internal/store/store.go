@@ -106,6 +106,14 @@ CREATE TABLE IF NOT EXISTS guilds_off (
 	guild_id TEXT PRIMARY KEY,
 	name     TEXT NOT NULL
 );
+-- How often each command was used. guild_id is empty for direct messages.
+CREATE TABLE IF NOT EXISTS usage (
+	day      DATE NOT NULL,
+	guild_id TEXT NOT NULL,
+	command  TEXT NOT NULL,
+	uses     BIGINT NOT NULL,
+	PRIMARY KEY (day, guild_id, command)
+);
 CREATE TABLE IF NOT EXISTS follows (
 	guild_id    TEXT NOT NULL,
 	follower_id TEXT NOT NULL,
@@ -305,7 +313,8 @@ func (s *Store) Leave(ctx context.Context, guildID, discordID string) error {
 	})
 }
 
-// ForgetGuild removes a server's settings and memberships, but not that it is turned off.
+// ForgetGuild removes a server's settings and memberships, but not that it is
+// turned off or how often commands were used there.
 func (s *Store) ForgetGuild(ctx context.Context, guildID string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		for _, t := range []string{"guild_users", "follows", "guilds"} {
@@ -1034,20 +1043,6 @@ func (s *Store) SetGuildOff(ctx context.Context, guildID, name string, off bool)
 	}
 	_, err := s.db.ExecContext(ctx, q, args...)
 	return err
-}
-
-// LinkedCounts is the number of linked members the bot has met in each server.
-func (s *Store) LinkedCounts(ctx context.Context) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT guild_id, count(*) FROM guild_users GROUP BY guild_id`)
-	out := map[string]int{}
-	_, err = collect(rows, err, func(r *sql.Rows) (_ struct{}, err error) {
-		var id string
-		var n int
-		err = r.Scan(&id, &n)
-		out[id] = n
-		return
-	})
-	return out, err
 }
 
 // ---- feeds ----
