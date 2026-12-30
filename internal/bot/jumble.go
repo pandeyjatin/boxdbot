@@ -36,8 +36,7 @@ type jumble struct {
 	shown   int
 	message string // ID, empty until it has been sent
 	timer   *time.Timer
-	over    bool
-	result  *reply // what the message becomes, nil if it stays as it is
+	result  *reply // what the message becomes once the game is over
 }
 
 type jumbles struct {
@@ -104,17 +103,22 @@ func (g *jumble) button(label, do string, off bool) button {
 	return c.again("jumble", label, off, "do", do, "game", g.id)
 }
 
-// view is the message during the game.
-func (g *jumble) view() *reply {
+// puzzle is the letters and the hints so far, with a line below them.
+func (g *jumble) puzzle(below string) *discordgo.MessageEmbed {
 	g.shown = min(g.shown, len(g.hints))
 	var s strings.Builder
 	fmt.Fprintf(&s, "### `%s`\n", strings.ReplaceAll(g.letters, "`", "'"))
 	for _, h := range g.hints[:g.shown] {
 		s.WriteString("- " + h + "\n")
 	}
-	fmt.Fprintf(&s, "\nType your answer in this channel. Time runs out <t:%d:R>.", g.started.Add(jumbleTime).Unix())
+	s.WriteString("\n" + below)
+	return &discordgo.MessageEmbed{Title: "Guess the film", Description: s.String()}
+}
+
+// view is the message during the game.
+func (g *jumble) view() *reply {
 	return &reply{
-		embed: &discordgo.MessageEmbed{Title: "Guess the film", Description: s.String()},
+		embed: g.puzzle(fmt.Sprintf("Type your answer in this channel. Time runs out <t:%d:R>.", g.started.Add(jumbleTime).Unix())),
 		buttons: [][]button{{
 			g.button("Add hint", "hint", g.shown == len(g.hints)), g.button("Reshuffle", "shuffle", false), g.button("Give up", "stop", false),
 		}},
@@ -131,10 +135,10 @@ func (g *jumble) reveal(how string) *reply {
 
 // close ends a game, unless it is over already. The caller holds the lock.
 func (js *jumbles) close(g *jumble, result *reply) bool {
-	if g.over {
+	if g.result != nil {
 		return false
 	}
-	g.over, g.result = true, result
+	g.result = result
 	g.timer.Stop()
 	delete(js.active, g.channel)
 	return true
@@ -165,8 +169,13 @@ func (b *Bot) guess(m *discordgo.MessageCreate) {
 		b.react(m.Message, mark)
 		return
 	}
-	how := fmt.Sprintf("<@%s> got it in %.1f seconds.", m.Author.ID, time.Since(g.started).Seconds())
-	js.close(g, nil) // the winner's message says it all
+	took := time.Since(g.started).Seconds()
+	how := fmt.Sprintf("<@%s> got it in %.1f seconds.", m.Author.ID, took)
+	// The winner's message shows the film. The puzzle only loses its countdown,
+	// which Discord would keep running, and its buttons.
+	solved := &reply{embed: g.puzzle(fmt.Sprintf("Solved by <@%s> in %.1f seconds.", m.Author.ID, took))}
+	js.close(g, solved)
+	message := g.message
 	js.mu.Unlock()
 
 	b.react(m.Message, mark)
@@ -175,6 +184,9 @@ func (b *Bot) guess(m *discordgo.MessageCreate) {
 		Embeds: r.embeds(), Components: r.components(), AllowedMentions: noMentions(), Reference: m.SoftReference(),
 	}); err != nil {
 		slog.Error("announcing winner", "err", err)
+	}
+	if message != "" { // otherwise it is edited as soon as it has been sent
+		b.edit(g.channel, message, solved)
 	}
 }
 
