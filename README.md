@@ -62,7 +62,9 @@ It needs `DASHBOARD_PASSWORD`, at least 12 characters; without one there is no d
 
 Changing the password logs everyone out. Ten wrong passwords block logging in for up to ten minutes.
 
-## Terms and privacy policy
+## Web pages
+
+The front page at `/` has a button that adds the bot to a server, with posters of TMDB's best rated films behind it (none without `TMDB_KEY`), and lists the commands. Its text is in `internal/bot/home.html`. For others to use the button, turn on **Public Bot** under **Bot** in the Discord Developer Portal.
 
 The bot serves its terms of service at `/terms` and its privacy policy at `/privacy`, on Render `https://<your-service>.onrender.com/terms` and `/privacy`. Put both links in the Discord Developer Portal under **General Information**. To change the text, edit `terms.md` and `privacy.md` in `internal/legal` and deploy. Elsewhere than on Render, set `PORT` as for the dashboard.
 

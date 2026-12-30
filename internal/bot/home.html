@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>boxdbot - Letterboxd for your Discord server</title>
+<meta name="description" content="A Discord bot for Letterboxd members: film stats, taste comparisons, icebergs, and a feed of what your server is watching.">
+<meta property="og:title" content="boxdbot">
+<meta property="og:description" content="Your server's Letterboxd diaries, in Discord.">
+<style>
+:root { color-scheme: dark; --bg: #14181c; --card: #1f262d; --line: #35414d; --text: #e8eef4; --soft: #9ab0c4; --green: #00e054; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
+.hero { position: relative; isolation: isolate; overflow: hidden; min-height: min(86vh, 1000px); min-height: min(86svh, 1000px); display: grid; place-items: center; padding: 48px 16px; text-align: center; }
+.wall { position: absolute; inset: 0; z-index: -2; display: grid; grid-template-columns: repeat(auto-fill, minmax(max(110px, 10%), 1fr)); align-content: start; gap: 4px; }
+.wall img { display: block; width: 100%; height: auto; aspect-ratio: 2 / 3; object-fit: cover; background: var(--card); }
+.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; background:
+  linear-gradient(transparent 55%, var(--bg)),
+  radial-gradient(ellipse 620px 340px at center, rgb(20 24 28 / .9), transparent),
+  rgb(20 24 28 / .55); }
+h1 { margin: 0; font-size: clamp(48px, 10vw, 88px); line-height: 1; letter-spacing: -.03em; }
+.hero p { max-width: 460px; margin: 16px auto 32px; font-size: 20px; line-height: 1.4; text-wrap: balance; }
+.add { display: inline-block; padding: 14px 28px; border-radius: 10px; background: var(--green); color: #10261a; font-size: 18px; font-weight: 600; text-decoration: none; }
+.add:hover { background: #3dee7f; }
+main, footer { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+h2 { margin: 56px 0 0; font-size: 24px; line-height: 1.3; }
+main p, main ol { margin: 12px 0 0; }
+ol { padding-left: 24px; }
+li + li { margin-top: 8px; }
+code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--card); font-size: 14px; }
+dl { display: grid; grid-template-columns: max-content 1fr; margin: 20px 0 0; }
+dt, dd { margin: 0; padding: 9px 0; border-top: 1px solid var(--line); }
+dt { padding-right: 24px; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+footer { margin-top: 64px; padding-bottom: 48px; color: var(--soft); font-size: 14px; }
+footer nav { display: flex; flex-wrap: wrap; gap: 4px 24px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--text); font-size: 16px; }
+footer p { margin: 16px 0 0; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wall" aria-hidden="true">
+    {{range .Posters}}<img src="{{image . "w185"}}" srcset="{{image . "w185"}} 1x, {{image . "w342"}} 2x" alt="" width="185" height="278" loading="lazy">
+    {{end}}
+  </div>
+  <div>
+    <h1>boxdbot</h1>
+    <p>Your server's Letterboxd diaries, in Discord.</p>
+    {{with .Invite}}<a class="add" href="{{.}}">Add to your server</a>{{end}}
+  </div>
+</header>
+<main>
+  <p>boxdbot shows what everyone in your server is watching. Look up film stats and reviews, find out whose taste is closest to yours, draw your year as an iceberg or a receipt, or play a round of jumble.</p>
+
+  <h2>Getting started</h2>
+  <ol>
+    <li>Add the bot to your server.</li>
+    <li>Link your account with <code>/link</code> and your Letterboxd username.</li>
+    <li>Letterboxd only shares your latest logs. For your full history, download your data from <a href="https://letterboxd.com/settings/data/">Letterboxd's settings</a> and give the ZIP to <code>/import</code>.</li>
+    <li>To post new logs and reviews in a channel, someone who can manage the server runs <code>/feed</code>.</li>
+  </ol>
+
+  <h2>Commands</h2>
+  <p>Each one also works as a message, such as <code>{{.Prefix}}recent</code>.</p>
+  <dl>
+    {{range .Commands}}<dt><code>/{{.Name}}</code></dt><dd>{{.Desc}}</dd>
+    {{end}}
+  </dl>
+
+  <h2>Your data</h2>
+  <p>The bot reads your public Letterboxd feed and any export you give it. <code>/unlink</code> deletes your link and your data, and <code>/announce off</code> keeps your logs out of server feeds. The <a href="/privacy">privacy policy</a> has the details, and using the bot means agreeing to the <a href="/terms">terms of service</a>.</p>
+</main>
+<footer>
+  <nav><a href="/terms">Terms of Service</a> <a href="/privacy">Privacy Policy</a> <a href="https://github.com/pandeyjatin/boxdbot">GitHub</a></nav>
+  <p>Not affiliated with Letterboxd or Discord. Posters come from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+</footer>
+</body>
+</html>

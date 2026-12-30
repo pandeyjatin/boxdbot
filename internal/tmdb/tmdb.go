@@ -93,6 +93,27 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 	return fmt.Errorf("TMDB returned HTTP %d", res.StatusCode)
 }
 
+// TopPosters returns the poster paths of the best rated films, 20 to a page.
+func (c *Client) TopPosters(ctx context.Context, pages int) ([]string, error) {
+	var posters []string
+	for p := 1; p <= pages; p++ {
+		var out struct {
+			Results []struct {
+				Poster string `json:"poster_path"`
+			} `json:"results"`
+		}
+		if err := c.get(ctx, "/movie/top_rated", url.Values{"page": {strconv.Itoa(p)}}, &out); err != nil {
+			return nil, err
+		}
+		for _, r := range out.Results {
+			if r.Poster != "" {
+				posters = append(posters, r.Poster)
+			}
+		}
+	}
+	return posters, nil
+}
+
 type searchResult struct {
 	ID       int    `json:"id"`
 	Title    string `json:"title"`

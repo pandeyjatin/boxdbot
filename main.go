@@ -33,6 +33,7 @@ func run() error {
 	defer stop()
 	web := http.NewServeMux()
 	web.HandleFunc("/", ping)
+	web.Handle("GET /{$}", bot.Home(cfg))
 	legal.Register(web)
 	if cfg.Port != "" {
 		if err := serve(cfg.Port, web); err != nil {
