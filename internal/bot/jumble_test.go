@@ -108,8 +108,12 @@ func TestJumble(t *testing.T) {
 		t.Errorf("reacted to chat: %v", w.calls)
 	}
 	say("2", "Heat")
-	has(strings.Join(w.calls, ""), right, "PATCH", "/messages/sent1", "Heat (2001)", `"components":[]`)
-	has(w.sent[0].Embeds[0].Description, "<@2> got it in")
+	has(strings.Join(w.calls, ""), right)
+	if strings.Contains(strings.Join(w.calls, ""), "PATCH") {
+		t.Errorf("edited the puzzle after a win: %v", w.calls)
+	}
+	has(w.sent[0].Embeds[0].Title, "Heat (2001)")
+	has(w.sent[0].Embeds[0].Description, "<@2> got it in", "Directed by Director D", "100 min")
 	again := buttons()[0]
 	say("1", "Heat")
 	if len(w.calls)+len(w.sent) != 0 {
@@ -152,5 +156,13 @@ func TestJumble(t *testing.T) {
 	say("2", "heat")
 	w.calls = nil
 	r.sent("late")
-	has(strings.Join(w.calls, ""), "PATCH", "/messages/late", "<@2> got it")
+	if len(w.calls) != 0 {
+		t.Errorf("edited the puzzle after a win: %v", w.calls)
+	}
+
+	// So can the end of the game, and then the message has to say so.
+	r = w.do("1", "jumble")
+	w.endJumble(w.jumbles.active["7"], "Time's up, nobody got it.")
+	r.sent("late")
+	has(strings.Join(w.calls, ""), "PATCH", "/messages/late", "Time's up")
 }

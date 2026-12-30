@@ -12,7 +12,6 @@ import (
 	"unicode"
 
 	"boxdbot/internal/store"
-	"boxdbot/internal/tmdb"
 
 	"github.com/bwmarrin/discordgo"
 	"golang.org/x/text/unicode/norm"
@@ -37,7 +36,8 @@ type jumble struct {
 	shown   int
 	message string // ID, empty until it has been sent
 	timer   *time.Timer
-	result  *reply // what the message becomes once the game is over
+	over    bool
+	result  *reply // what the message becomes, nil if it stays as it is
 }
 
 type jumbles struct {
@@ -121,25 +121,20 @@ func (g *jumble) view() *reply {
 	}
 }
 
-func (g *jumble) reveal(how string, again bool) *reply {
+func (g *jumble) reveal(how string) *reply {
 	f := g.film.Film
-	em := &discordgo.MessageEmbed{Title: clip(f.Name(), 250), URL: filmURL(f), Description: how}
-	if p := tmdb.ImageURL(f.Poster, "w342"); p != "" {
-		em.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: p}
-	}
-	r := &reply{embed: em}
-	if again {
-		r.buttons = [][]button{{g.button("Play again", "again", false)}}
-	}
-	return r
+	f.Overview = clip(f.Overview, 180) // a taste of it, not the whole film card
+	em := filmEmbed(f)
+	em.Description = strings.TrimSpace(how + "\n\n" + em.Description)
+	return &reply{embed: em, buttons: [][]button{{g.button("Play again", "again", false)}}}
 }
 
 // close ends a game, unless it is over already. The caller holds the lock.
 func (js *jumbles) close(g *jumble, result *reply) bool {
-	if g.result != nil {
+	if g.over {
 		return false
 	}
-	g.result = result
+	g.over, g.result = true, result
 	g.timer.Stop()
 	delete(js.active, g.channel)
 	return true
@@ -147,7 +142,7 @@ func (js *jumbles) close(g *jumble, result *reply) bool {
 
 func (b *Bot) endJumble(g *jumble, how string) {
 	b.jumbles.mu.Lock()
-	r := g.reveal(how, true)
+	r := g.reveal(how)
 	ended, message := b.jumbles.close(g, r), g.message
 	b.jumbles.mu.Unlock()
 	if ended && message != "" {
@@ -171,19 +166,15 @@ func (b *Bot) guess(m *discordgo.MessageCreate) {
 		return
 	}
 	how := fmt.Sprintf("<@%s> got it in %.1f seconds.", m.Author.ID, time.Since(g.started).Seconds())
-	js.close(g, g.reveal(how, false))
-	message := g.message
+	js.close(g, nil) // the winner's message says it all
 	js.mu.Unlock()
 
 	b.react(m.Message, mark)
-	r := g.reveal(how, true)
+	r := g.reveal(how)
 	if _, err := b.send(m.ChannelID, &discordgo.MessageSend{
 		Embeds: r.embeds(), Components: r.components(), AllowedMentions: noMentions(), Reference: m.SoftReference(),
 	}); err != nil {
 		slog.Error("announcing winner", "err", err)
-	}
-	if message != "" {
-		b.edit(g.channel, message, g.result)
 	}
 }
 
@@ -216,7 +207,7 @@ func (b *Bot) clickJumble(ctx context.Context, i *discordgo.InteractionCreate, c
 	case userID != g.starter:
 		sorry = "Only the person who started the game can give up."
 	default:
-		r = g.reveal(fmt.Sprintf("<@%s> gave up.", userID), true)
+		r = g.reveal(fmt.Sprintf("<@%s> gave up.", userID))
 		js.close(g, r)
 	}
 	js.mu.Unlock()
