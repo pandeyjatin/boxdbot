@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"time"
@@ -11,18 +12,23 @@ import (
 
 const presenceEvery = 3 * time.Hour
 
-// presence is what the bot shows next to its name. It follows from the time alone,
-// so a restart does not change it, and every film and quote has its turn before
-// one comes up again.
+// presence is what the bot shows on its profile: a quote as its custom status and
+// a film it is watching. It follows from the time alone, so a restart does not
+// change it, and every film and quote has its turn before one comes up again.
 func presence(now time.Time) discordgo.UpdateStatusData {
 	slot := uint64(now.Unix() / int64(presenceEvery/time.Second))
-	pick := func(list []string, salt uint64) string {
-		n := uint64(len(list))
-		return list[rand.New(rand.NewPCG(slot/n, salt)).Perm(len(list))[slot%n]]
+	turn := func(size int, salt uint64) int {
+		n := uint64(size)
+		return rand.New(rand.NewPCG(slot/n, salt)).Perm(size)[slot%n]
 	}
+	f, quote := arthouse[turn(len(arthouse), 1)], quotes[turn(len(quotes), 2)]
 	return discordgo.UpdateStatusData{
-		Status:     string(discordgo.StatusOnline),
-		Activities: []*discordgo.Activity{{Type: discordgo.ActivityTypeWatching, Name: pick(arthouse, 1), State: pick(quotes, 2)}},
+		Status: string(discordgo.StatusOnline),
+		// The quote is first in case Discord shows only one of them.
+		Activities: []*discordgo.Activity{
+			{Type: discordgo.ActivityTypeCustom, Name: "Custom Status", State: quote},
+			{Type: discordgo.ActivityTypeWatching, Name: f.title, State: fmt.Sprintf("%d · %s", f.year, f.director)},
+		},
 	}
 }
 
@@ -40,15 +46,75 @@ func (b *Bot) presenceLoop(ctx context.Context) {
 
 // Discord allows 128 characters for each of these.
 
-var arthouse = []string{
-	"Stalker", "Mirror", "Andrei Rublev", "Solaris", "Persona", "The Seventh Seal", "Wild Strawberries", "Cries and Whispers",
-	"8½", "La Dolce Vita", "L'Avventura", "La Notte", "Red Desert", "Breathless", "Pierrot le Fou", "Contempt",
-	"Cléo from 5 to 7", "Vagabond", "Hiroshima Mon Amour", "Last Year at Marienbad", "The 400 Blows", "Au Hasard Balthazar", "Pickpocket", "Playtime",
-	"Tokyo Story", "Late Spring", "Ugetsu", "Woman in the Dunes", "Rashomon", "Ikiru", "House", "In the Mood for Love",
-	"Chungking Express", "Happy Together", "Yi Yi", "A Brighter Summer Day", "Goodbye, Dragon Inn", "Spring, Summer, Fall, Winter... and Spring", "Close-Up", "Taste of Cherry",
-	"Where Is the Friend's House?", "Pather Panchali", "Charulata", "Uncle Boonmee Who Can Recall His Past Lives", "Sátántangó", "Werckmeister Harmonies", "The Turin Horse", "Come and See",
-	"The Color of Pomegranates", "Daisies", "The Double Life of Véronique", "Three Colours: Blue", "Paris, Texas", "Wings of Desire", "Aguirre, the Wrath of God", "Ali: Fear Eats the Soul",
-	"Jeanne Dielman, 23, quai du Commerce, 1080 Bruxelles", "Beau Travail", "Holy Motors", "Portrait of a Lady on Fire", "Eraserhead", "The Holy Mountain", "Memories of Murder", "The Passion of Joan of Arc",
+var arthouse = []struct {
+	title    string
+	year     int
+	director string
+}{
+	{"Stalker", 1979, "Andrei Tarkovsky"},
+	{"Mirror", 1975, "Andrei Tarkovsky"},
+	{"Andrei Rublev", 1966, "Andrei Tarkovsky"},
+	{"Solaris", 1972, "Andrei Tarkovsky"},
+	{"Persona", 1966, "Ingmar Bergman"},
+	{"The Seventh Seal", 1957, "Ingmar Bergman"},
+	{"Wild Strawberries", 1957, "Ingmar Bergman"},
+	{"Cries and Whispers", 1972, "Ingmar Bergman"},
+	{"8½", 1963, "Federico Fellini"},
+	{"La Dolce Vita", 1960, "Federico Fellini"},
+	{"L'Avventura", 1960, "Michelangelo Antonioni"},
+	{"La Notte", 1961, "Michelangelo Antonioni"},
+	{"Red Desert", 1964, "Michelangelo Antonioni"},
+	{"Breathless", 1960, "Jean-Luc Godard"},
+	{"Pierrot le Fou", 1965, "Jean-Luc Godard"},
+	{"Contempt", 1963, "Jean-Luc Godard"},
+	{"Cléo from 5 to 7", 1962, "Agnès Varda"},
+	{"Vagabond", 1985, "Agnès Varda"},
+	{"Hiroshima Mon Amour", 1959, "Alain Resnais"},
+	{"Last Year at Marienbad", 1961, "Alain Resnais"},
+	{"The 400 Blows", 1959, "François Truffaut"},
+	{"Au Hasard Balthazar", 1966, "Robert Bresson"},
+	{"Pickpocket", 1959, "Robert Bresson"},
+	{"Playtime", 1967, "Jacques Tati"},
+	{"Tokyo Story", 1953, "Yasujirō Ozu"},
+	{"Late Spring", 1949, "Yasujirō Ozu"},
+	{"Ugetsu", 1953, "Kenji Mizoguchi"},
+	{"Woman in the Dunes", 1964, "Hiroshi Teshigahara"},
+	{"Rashomon", 1950, "Akira Kurosawa"},
+	{"Ikiru", 1952, "Akira Kurosawa"},
+	{"House", 1977, "Nobuhiko Obayashi"},
+	{"In the Mood for Love", 2000, "Wong Kar-wai"},
+	{"Chungking Express", 1994, "Wong Kar-wai"},
+	{"Happy Together", 1997, "Wong Kar-wai"},
+	{"Yi Yi", 2000, "Edward Yang"},
+	{"A Brighter Summer Day", 1991, "Edward Yang"},
+	{"Goodbye, Dragon Inn", 2003, "Tsai Ming-liang"},
+	{"Spring, Summer, Fall, Winter... and Spring", 2003, "Kim Ki-duk"},
+	{"Close-Up", 1990, "Abbas Kiarostami"},
+	{"Taste of Cherry", 1997, "Abbas Kiarostami"},
+	{"Where Is the Friend's House?", 1987, "Abbas Kiarostami"},
+	{"Pather Panchali", 1955, "Satyajit Ray"},
+	{"Charulata", 1964, "Satyajit Ray"},
+	{"Uncle Boonmee Who Can Recall His Past Lives", 2010, "Apichatpong Weerasethakul"},
+	{"Sátántangó", 1994, "Béla Tarr"},
+	{"Werckmeister Harmonies", 2000, "Béla Tarr, Ágnes Hranitzky"},
+	{"The Turin Horse", 2011, "Béla Tarr, Ágnes Hranitzky"},
+	{"Come and See", 1985, "Elem Klimov"},
+	{"The Color of Pomegranates", 1969, "Sergei Parajanov"},
+	{"Daisies", 1966, "Věra Chytilová"},
+	{"The Double Life of Véronique", 1991, "Krzysztof Kieślowski"},
+	{"Three Colours: Blue", 1993, "Krzysztof Kieślowski"},
+	{"Paris, Texas", 1984, "Wim Wenders"},
+	{"Wings of Desire", 1987, "Wim Wenders"},
+	{"Aguirre, the Wrath of God", 1972, "Werner Herzog"},
+	{"Ali: Fear Eats the Soul", 1974, "Rainer Werner Fassbinder"},
+	{"Jeanne Dielman, 23, quai du Commerce, 1080 Bruxelles", 1975, "Chantal Akerman"},
+	{"Beau Travail", 1999, "Claire Denis"},
+	{"Holy Motors", 2012, "Leos Carax"},
+	{"Portrait of a Lady on Fire", 2019, "Céline Sciamma"},
+	{"Eraserhead", 1977, "David Lynch"},
+	{"The Holy Mountain", 1973, "Alejandro Jodorowsky"},
+	{"Memories of Murder", 2003, "Bong Joon Ho"},
+	{"The Passion of Joan of Arc", 1928, "Carl Theodor Dreyer"},
 }
 
 var quotes = []string{
