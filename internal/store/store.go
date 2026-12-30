@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"boxdbot/internal/letterboxd"
@@ -122,7 +124,25 @@ CREATE TABLE IF NOT EXISTS follows (
 	PRIMARY KEY (guild_id, follower_id, target_id)
 );`
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db       *sql.DB
+	received atomic.Int64
+}
+
+// Received is how many bytes the database has sent since the start. Free database
+// plans meter that.
+func (s *Store) Received() int64 { return s.received.Load() }
+
+type countingConn struct {
+	net.Conn
+	n *atomic.Int64
+}
+
+func (c countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
 
 // Tables live in their own schema because hosts such as Supabase can serve the
 // default one through a public API.
@@ -141,6 +161,15 @@ func OpenSchema(ctx context.Context, url, name string) (*Store, error) {
 	if cfg.Port == 6543 {
 		return nil, errors.New("DATABASE_URL uses Supabase's transaction pooler; use the Session pooler string (port 5432)")
 	}
+	s := &Store{}
+	dial := cfg.DialFunc
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return countingConn{c, &s.received}, nil
+	}
 	quoted := pgx.Identifier{name}.Sanitize()
 	db := stdlib.OpenDB(*cfg, stdlib.OptionAfterConnect(func(ctx context.Context, c *pgx.Conn) error {
 		_, err := c.Exec(ctx, `SET search_path TO `+quoted)
@@ -149,7 +178,7 @@ func OpenSchema(ctx context.Context, url, name string) (*Store, error) {
 	db.SetMaxOpenConns(4)                   // free plans allow few connections
 	db.SetConnMaxIdleTime(10 * time.Minute) // longer than between checks for due feeds, which keep one ready
 	db.SetConnMaxLifetime(30 * time.Minute)
-	s := &Store{db}
+	s.db = db
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	err = s.tx(ctx, func(tx *sql.Tx) error {

@@ -14,8 +14,8 @@ import (
 
 const (
 	MaxExportSize  = 25 << 20
-	maxCSVSize     = 64 << 20 // per file once unpacked
-	maxCSVRows     = 200_000
+	maxCSVSize     = 16 << 20 // per file once unpacked
+	maxCSVRows     = 50_000   // several times the largest real libraries
 	exportDateForm = "2006-01-02"
 )
 

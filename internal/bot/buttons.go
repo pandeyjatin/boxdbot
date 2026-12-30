@@ -82,10 +82,10 @@ func (b *Bot) handleClick(ctx context.Context, i *discordgo.InteractionCreate) {
 		cmd.click(b, ctx, i, cmd, clicker.ID, args)
 		return
 	}
-	if !b.allow(clicker.ID) {
+	if no := b.allow(clicker.ID); no != "" {
 		err := b.dg.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,
-			Data: &discordgo.InteractionResponseData{Content: "One moment, you're going a little fast.", Flags: discordgo.MessageFlagsEphemeral},
+			Data: &discordgo.InteractionResponseData{Content: no, Flags: discordgo.MessageFlagsEphemeral},
 		})
 		if err != nil {
 			slog.Error("answering click", "command", name, "err", err)

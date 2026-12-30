@@ -34,38 +34,38 @@ func commands() []*command {
 	return []*command{
 		{name: "help", aliases: []string{"h", "commands"}, desc: "List what I can do", private: true, run: (*Bot).help},
 		{name: "link", aliases: []string{"set", "login"}, desc: "Link your Letterboxd account",
-			opts: []option{{name: "username", desc: "Your Letterboxd username or profile link", kind: optText, required: true}}, run: (*Bot).link},
+			opts: []option{{name: "username", desc: "Your Letterboxd username or profile link", kind: optText, required: true}}, quota: linking, run: (*Bot).link},
 		{name: "import", desc: "Add your full history from a Letterboxd export", private: true, secret: true,
-			opts: []option{{name: "file", desc: "ZIP from letterboxd.com/settings/data", kind: optFile, required: true}}, run: (*Bot).importData},
+			opts: []option{{name: "file", desc: "ZIP from letterboxd.com/settings/data", kind: optFile, required: true}}, quota: imports, run: (*Bot).importData},
 		{name: "unlink", desc: "Unlink your account and delete your data", private: true, run: (*Bot).unlink},
 		{name: "announce", desc: "Choose whether your logs are posted in server feeds", private: true,
 			opts: []option{{name: "state", desc: "on or off", kind: optChoice, choices: []string{"on", "off"}, required: true}}, run: (*Bot).setAnnounce},
-		{name: "profile", aliases: []string{"p"}, desc: "Show a member's film stats", opts: []option{who}, run: (*Bot).profile},
+		{name: "profile", aliases: []string{"p"}, desc: "Show a member's film stats", opts: []option{who}, quota: heavy, run: (*Bot).profile},
 		{name: "recent", aliases: []string{"r", "rc", "diary"}, desc: "Show the latest logged films", opts: []option{who}, run: (*Bot).recent},
 		{name: "review", aliases: []string{"rv"}, desc: "Show the latest review", opts: []option{who}, run: (*Bot).review},
 		{name: "refresh", aliases: []string{"update"}, desc: "Check Letterboxd for new logs now", opts: []option{
 			{name: "who", desc: "Only you, or everyone here. Defaults to me", kind: optChoice, choices: []string{"me", "server"}},
 			{name: "user", desc: "Someone else to check", kind: optUser}}, run: (*Bot).refreshNow},
 		{name: "top", desc: "Rank what a member watches most", opts: []option{
-			{name: "by", desc: "What to rank", kind: optChoice, choices: []string{"films", "directors", "actors", "genres", "decades"}}, who}, run: (*Bot).top},
+			{name: "by", desc: "What to rank", kind: optChoice, choices: []string{"films", "directors", "actors", "genres", "decades"}}, who}, quota: heavy, run: (*Bot).top},
 		{name: "affinity", aliases: []string{"aff", "n", "neighbours", "neighbors", "soulmates"}, desc: "Rank who here has the closest taste in films",
-			guild: true, opts: []option{who}, run: (*Bot).affinity},
+			guild: true, opts: []option{who}, quota: heavy, run: (*Bot).affinity},
 		{name: "taste", aliases: []string{"t", "compare"}, desc: "Compare your films, directors, actors, genres and countries with someone's", guild: true,
 			opts: []option{{name: "user", desc: "Who to compare with", kind: optUser, required: true},
-				{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}}, run: (*Bot).taste},
+				{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}}, quota: heavy, run: (*Bot).taste},
 		{name: "iceberg", aliases: []string{"ice"}, desc: "Draw a film iceberg, from blockbusters to deep cuts", opts: []option{
-			{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}, who}, run: (*Bot).iceberg},
+			{name: "period", desc: "Defaults to all time", kind: optChoice, choices: periods}, who}, quota: heavy, run: (*Bot).iceberg},
 		{name: "receipt", aliases: []string{"rcpt"}, desc: "Print a receipt of watched films", opts: []option{
-			{name: "period", desc: "Defaults to month", kind: optChoice, choices: []string{"week", "month", "year", "all"}}, who}, run: (*Bot).receipt},
+			{name: "period", desc: "Defaults to month", kind: optChoice, choices: []string{"week", "month", "year", "all"}}, who}, quota: heavy, run: (*Bot).receipt},
 		{name: "grid", aliases: []string{"chart", "c"}, desc: "Lay films out as a strip of film", opts: []option{
 			{name: "of", desc: "Defaults to recent", kind: optChoice, choices: []string{"recent", "top"}},
-			{name: "size", desc: "Frames per side, 2 to 5", kind: optInt, min: 2, max: 5}, who}, run: (*Bot).grid},
+			{name: "size", desc: "Frames per side, 2 to 5", kind: optInt, min: 2, max: 5}, who}, quota: heavy, run: (*Bot).grid},
 		{name: "film", aliases: []string{"f", "movie", "whoknows", "wk"}, desc: "Look up a film and who here has seen it",
 			opts: []option{{name: "title", desc: "Film title, with a year if needed", kind: optText, required: true}}, run: (*Bot).film},
 		{name: "director", aliases: []string{"dir", "whoknowsdirector", "wkd"}, desc: "Show who here has seen a director's films, and which ones", guild: true,
-			opts: []option{{name: "name", desc: "Director's name, or part of it", kind: optText, required: true}}, run: (*Bot).director},
-		{name: "jumble", aliases: []string{"j", "jum"}, desc: "Guess a film from your library by its scrambled title", run: (*Bot).jumble, click: (*Bot).clickJumble},
-		{name: "watchlist", aliases: []string{"wl", "pick"}, desc: "Pick a film from your watchlist, or one you share with someone", opts: []option{other}, run: (*Bot).watchlist},
+			opts: []option{{name: "name", desc: "Director's name, or part of it", kind: optText, required: true}}, quota: heavy, run: (*Bot).director},
+		{name: "jumble", aliases: []string{"j", "jum"}, desc: "Guess a film from your library by its scrambled title", quota: games, run: (*Bot).jumble, click: (*Bot).clickJumble},
+		{name: "watchlist", aliases: []string{"wl", "pick"}, desc: "Pick a film from your watchlist, or one you share with someone", opts: []option{other}, quota: heavy, run: (*Bot).watchlist},
 		{name: "leaderboard", aliases: []string{"lb"}, desc: "Rank this server's members", guild: true, opts: []option{
 			{name: "by", desc: "Defaults to films", kind: optChoice, choices: []string{"films", "hours", "year"}}}, run: (*Bot).leaderboard},
 		{name: "follow", desc: "Get pinged when someone logs a film here; repeat to stop", guild: true,
@@ -132,6 +132,11 @@ func (b *Bot) importData(c *call) (*reply, error) {
 	if c.file.Size > letterboxd.MaxExportSize {
 		return nil, sorry("That file is too large to be a Letterboxd export.")
 	}
+	done, err := wait(c.ctx, b.importing)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	data, err := b.download(c.ctx, c.file.URL, letterboxd.MaxExportSize)
 	if err != nil {
 		return nil, fmt.Errorf("downloading export: %w", err)
@@ -212,7 +217,12 @@ func (b *Bot) setAnnounce(c *call) (*reply, error) {
 // ---- stats ----
 
 func (b *Bot) library(ctx context.Context, u store.User) ([]store.LibraryFilm, error) {
-	lib, err := b.libraries.get(u.Username, func() ([]store.LibraryFilm, error) { return b.store.Library(ctx, u.Username) })
+	lib, err := b.libraries.get(u.Username, func() ([]store.LibraryFilm, error) {
+		if err := b.spend(); err != nil {
+			return nil, err
+		}
+		return b.store.Library(ctx, u.Username)
+	})
 	if err == nil && len(lib) == 0 {
 		err = sorry("`%s` has no films logged yet.", u.Username)
 	}
@@ -478,6 +488,9 @@ func lookback(period string, now time.Time) string {
 // watchedSince lists the films logged since a date, each once.
 func (b *Bot) watchedSince(ctx context.Context, u store.User, from string) ([]store.LibraryFilm, error) {
 	b.refresh(ctx, u.Username)
+	if err := b.spend(); err != nil {
+		return nil, err
+	}
 	es, err := b.store.Entries(ctx, u.Username, store.EntryFilter{Since: from})
 	if err != nil {
 		return nil, err
@@ -538,6 +551,9 @@ func (b *Bot) receipt(c *call) (*reply, error) {
 	} else {
 		r.Period = map[string]string{"week": "Last 7 days", "month": now.Format("January 2006"), "year": now.Format("2006")}[period]
 		b.refresh(c.ctx, u.Username)
+		if err := b.spend(); err != nil {
+			return nil, err
+		}
 		es, err := b.store.Entries(c.ctx, u.Username, store.EntryFilter{Since: since(period, now)})
 		if err != nil {
 			return nil, err
@@ -637,16 +653,14 @@ func (b *Bot) grid(c *call) (*reply, error) {
 	return picture(u, of+" films", img), nil
 }
 
-// draw makes a picture once a slot is free. Hosts like Render's free plan have a
-// fraction of a processor, which many pictures at once would keep from all else.
+// draw makes a picture once a slot is free.
 func (b *Bot) draw(ctx context.Context, f func() ([]byte, error)) ([]byte, error) {
-	select {
-	case b.drawing <- struct{}{}:
-		defer func() { <-b.drawing }()
-		return f()
-	case <-ctx.Done():
-		return nil, sorry("I'm busy drawing other pictures. Try again in a minute.")
+	done, err := wait(ctx, b.drawing)
+	if err != nil {
+		return nil, err
 	}
+	defer done()
+	return f()
 }
 
 // fetchImage gets a picture from TMDB, or nil if there is none to be had.
@@ -844,6 +858,9 @@ func (b *Bot) watchlist(c *call) (*reply, error) {
 }
 
 func (b *Bot) watchlistOf(ctx context.Context, u store.User) ([]store.Film, error) {
+	if err := b.spend(); err != nil {
+		return nil, err
+	}
 	l, err := b.store.Watchlist(ctx, u.Username)
 	if err == nil && len(l) == 0 {
 		err = sorry("I have no watchlist for `%s`. It comes with `/import`.", u.Username)

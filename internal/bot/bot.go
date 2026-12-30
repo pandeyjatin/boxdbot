@@ -43,9 +43,10 @@ type Bot struct {
 	checkChannel func(guildID, channelID string) error
 	send         func(channelID string, m *discordgo.MessageSend) (messageID string, err error)
 
-	jumbles jumbles
-	life    context.Context // ends when the bot stops
-	drawing chan struct{}   // a slot for each picture being drawn
+	jumbles   jumbles
+	life      context.Context // ends when the bot stops
+	drawing   chan struct{}   // a slot for each picture being drawn
+	importing chan struct{}   // and for each export being read, which can take a lot of memory
 
 	// Answers kept in memory to spare the database. changed and forget clear them.
 	users     cache[string, store.User]                // by Discord ID
@@ -57,6 +58,10 @@ type Bot struct {
 
 	mu            sync.Mutex
 	lastUse       map[string]time.Time // by Discord user
+	windows       map[[2]string]window // by Discord user and quota
+	dataDay       string               // the day dataFrom belongs to
+	dataFrom      int64                // bytes the database had sent when it began
+	dataWarned    bool
 	lastFetch     map[string]time.Time // by Letterboxd username
 	nextRequest   time.Time
 	blockedUntil  time.Time
@@ -72,9 +77,10 @@ func newBot(cfg config.Config, st *store.Store) *Bot {
 		cfg: cfg, store: st, lb: letterboxd.NewClient(), tmdb: tmdb.New(cfg.TMDBKey),
 		http:   &http.Client{Timeout: 30 * time.Second},
 		byName: map[string]*command{}, kick: make(chan struct{}, 1),
+		windows: map[[2]string]window{},
 		lastUse: map[string]time.Time{}, lastFetch: map[string]time.Time{}, members: map[[2]string]time.Time{},
 		off:  map[string]string{},
-		life: context.Background(), drawing: make(chan struct{}, 2),
+		life: context.Background(), drawing: make(chan struct{}, 2), importing: make(chan struct{}, 1),
 		feeds: map[string][32]byte{}, uses: map[store.Use]int{}, serverRefresh: map[string]time.Time{},
 
 		users:     cache[string, store.User]{ttl: 5 * time.Minute, max: 1000},
@@ -299,15 +305,21 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 
 // execute applies the shared rules and always returns something to say.
 func (b *Bot) execute(cmd *command, c *call, manager func() bool) *reply {
+	if no := b.allow(c.userID); no != "" {
+		return &reply{text: no}
+	}
 	switch {
-	case !b.allow(c.userID):
-		return &reply{text: "One moment, you're going a little fast."}
 	case cmd.guild && c.guildID == "":
 		return &reply{text: "That command only works in a server."}
 	case cmd.manage && !manager():
 		return &reply{text: "You need the Manage Server permission for that."}
 	case cmd.missing(c.args, c.file):
 		return &reply{text: "Usage: `" + cmd.usage(b.cfg.Prefix) + "`"}
+	}
+	if cmd.quota.max > 0 {
+		if no := b.take(c.userID, cmd.quota); no != "" {
+			return &reply{text: no}
+		}
 	}
 	if c.guildID != "" {
 		if err := b.meet(c.ctx, c.guildID, c.userID); err != nil {
@@ -317,7 +329,11 @@ func (b *Bot) execute(cmd *command, c *call, manager func() bool) *reply {
 	b.mu.Lock()
 	b.uses[store.Use{Day: time.Now().UTC().Format(time.DateOnly), GuildID: c.guildID, Command: cmd.name}]++
 	b.mu.Unlock()
-	return b.run(cmd, c)
+	r := b.run(cmd, c)
+	if r.failed && cmd.quota.refund {
+		b.giveBack(c.userID, cmd.quota)
+	}
+	return r
 }
 
 // handleRemoval forgets a server the bot was removed from.
@@ -395,20 +411,6 @@ func (b *Bot) run(cmd *command, c *call) (r *reply) {
 		return &reply{text: "Something went wrong on my side.", failed: true}
 	}
 	return r
-}
-
-func (b *Bot) allow(userID string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := time.Now()
-	if now.Sub(b.lastUse[userID]) < cooldown {
-		return false
-	}
-	if len(b.lastUse) > 10_000 {
-		clear(b.lastUse)
-	}
-	b.lastUse[userID] = now
-	return true
 }
 
 func (r *reply) embeds() []*discordgo.MessageEmbed {

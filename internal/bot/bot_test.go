@@ -139,6 +139,7 @@ func (w *world) skipWaits() {
 	defer w.Bot.mu.Unlock()
 	w.nextRequest = time.Time{}
 	clear(w.lastUse)
+	clear(w.windows)
 }
 
 func (w *world) do(user, line string) *reply {

@@ -40,10 +40,11 @@ type command struct {
 	aliases []string
 	desc    string
 	opts    []option
-	guild   bool // only works in a server
-	manage  bool // needs Manage Server
-	private bool // slash replies are visible only to the caller
-	secret  bool // prefix form is refused in servers, see handleMessage
+	guild   bool  // only works in a server
+	manage  bool  // needs Manage Server
+	private bool  // slash replies are visible only to the caller
+	secret  bool  // prefix form is refused in servers, see handleMessage
+	quota   quota // on top of the one for every command
 	run     func(*Bot, *call) (*reply, error)
 	// click handles the command's buttons. Without it they run the command again.
 	click func(b *Bot, ctx context.Context, i *discordgo.InteractionCreate, cmd *command, userID string, args map[string]string)
