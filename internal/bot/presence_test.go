@@ -7,22 +7,20 @@ import (
 )
 
 func TestPresence(t *testing.T) {
-	start := time.Unix(0, 0).Add(presenceEvery * time.Duration(len(arthouse)*len(quotes)*50)) // where both lists begin
-	films, lines := map[string]bool{}, map[string]bool{}
-	for i := range max(len(arthouse), len(quotes)) {
+	start := time.Unix(0, 0).Add(presenceEvery * time.Duration(len(arthouse)*2000)) // where the list begins
+	seen := map[string]bool{}
+	for i := range arthouse {
 		at := start.Add(time.Duration(i) * presenceEvery)
 		now, later := presence(at).Activities, presence(at.Add(presenceEvery-time.Second)).Activities
-		for k, x := range now {
-			if x.Name != later[k].Name || x.State != later[k].State {
-				t.Fatalf("changed early: %+v, %+v", x, later[k])
-			}
-			if utf8.RuneCountInString(x.Name) > 128 || utf8.RuneCountInString(x.State) > 128 {
-				t.Errorf("too long: %+v", x)
-			}
+		if len(now) != 1 || now[0].Name != later[0].Name {
+			t.Fatalf("changed early: %+v, %+v", now, later)
 		}
-		lines[now[0].State], films[now[1].Name] = true, true
+		if a := now[0]; utf8.RuneCountInString(a.Name) > 128 || utf8.RuneCountInString(a.State) > 128 {
+			t.Errorf("too long: %+v", a)
+		}
+		seen[now[0].Name] = true
 	}
-	if len(films) != len(arthouse) || len(lines) != len(quotes) {
-		t.Errorf("showed %d of %d films and %d of %d quotes", len(films), len(arthouse), len(lines), len(quotes))
+	if len(seen) != len(arthouse) {
+		t.Errorf("showed %d of %d films", len(seen), len(arthouse))
 	}
 }
