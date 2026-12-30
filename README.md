@@ -62,6 +62,10 @@ It needs `DASHBOARD_PASSWORD`, at least 12 characters; without one there is no d
 
 Changing the password logs everyone out. Ten wrong passwords block logging in for up to ten minutes.
 
+## Terms and privacy policy
+
+The bot serves its terms of service at `/terms` and its privacy policy at `/privacy`, on Render `https://<your-service>.onrender.com/terms` and `/privacy`. Put both links in the Discord Developer Portal under **General Information**. To change the text, edit `terms.md` and `privacy.md` in `internal/legal` and deploy. Elsewhere than on Render, set `PORT` as for the dashboard.
+
 ## Where the data comes from
 
 Letterboxd blocks bots from profile, film list and diary pages, and its terms prohibit scraping. The bot uses:

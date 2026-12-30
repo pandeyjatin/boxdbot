@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} - boxdbot</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f8, #14181c);
+  --line: light-dark(#d5dce3, #35414d);
+  --text: light-dark(#18212a, #e8eef4);
+  --soft: light-dark(#566472, #9ab0c4);
+  --on: light-dark(#00752c, #00e054);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 system-ui, sans-serif; overflow-wrap: break-word; }
+main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-bottom: 32px; }
+nav b { margin-right: auto; }
+h1 { margin: 0; font-size: 32px; line-height: 1.2; }
+h2 { margin: 40px 0 0; font-size: 20px; }
+h3 { margin: 24px 0 0; font-size: 16px; }
+p, ul { margin: 12px 0 0; }
+ul { padding-left: 24px; }
+li + li { margin-top: 6px; }
+hr { display: none; } /* the headings are enough */
+code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 5px; font-size: 14px; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+<nav><b>boxdbot</b> <a href="/terms">Terms of Service</a> <a href="/privacy">Privacy Policy</a></nav>
+{{.Body}}
+</main>
+</body>
+</html>

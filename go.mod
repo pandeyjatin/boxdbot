@@ -8,6 +8,7 @@ require (
 	github.com/gorilla/websocket v1.4.2
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/joho/godotenv v1.5.1
+	github.com/yuin/goldmark v1.8.6
 	golang.org/x/image v0.49.0
 	golang.org/x/text v0.45.0
 )

@@ -13,6 +13,7 @@ import (
 
 	"boxdbot/internal/bot"
 	"boxdbot/internal/config"
+	"boxdbot/internal/legal"
 	"boxdbot/internal/store"
 )
 
@@ -32,6 +33,7 @@ func run() error {
 	defer stop()
 	web := http.NewServeMux()
 	web.HandleFunc("/", ping)
+	legal.Register(web)
 	if cfg.Port != "" {
 		if err := serve(cfg.Port, web); err != nil {
 			return err
