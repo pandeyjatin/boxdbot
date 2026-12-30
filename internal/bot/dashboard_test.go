@@ -49,9 +49,14 @@ func (b *browser) do(r *http.Request) (int, string) {
 
 func (b *browser) get() string {
 	b.t.Helper()
-	r, _ := http.NewRequest("GET", b.url+"/dashboard", nil)
-	_, body := b.do(r)
+	_, body := b.open("")
 	return body
+}
+
+func (b *browser) open(path string) (int, string) {
+	b.t.Helper()
+	r, _ := http.NewRequest("GET", b.url+"/dashboard"+path, nil)
+	return b.do(r)
 }
 
 func (b *browser) post(path string, form ...string) (int, string) {
@@ -171,7 +176,44 @@ func TestDashboardAnalytics(t *testing.T) {
 			t.Errorf("no %q in %s", s, got)
 		}
 	}
+
+	// One server's page. Only Sam has been in 901.
+	w.dg.State.User = &discordgo.User{ID: "bot"}
+	w.join(guild, "Film Club", 40)
+	w.join("901", "Small <one>", 5)
+	if err := w.store.Meet(context.Background(), "901", "2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.get(); !strings.Contains(got, `<a href="/dashboard/server/901">Small &lt;one&gt;</a>`) {
+		t.Errorf("no link to the server: %s", got)
+	}
+	code, got := b.open("/server/901")
+	for _, s := range []string{
+		"<h1>Small &lt;one&gt;</h1>", "5 members. The bot is turned on here.", `<a href="/dashboard">All servers</a>`,
+		`<dt>Linked members</dt><dd class="value">1</dd>`, `<dt>Diary logs</dt><dd class="value">1</dd>`,
+		`<dt>Commands used</dt><dd class="value">0</dd>`, "No commands counted yet", `<dt>Alien (2001)</dt>`,
+	} {
+		if !strings.Contains(got, s) {
+			t.Errorf("server page: no %q in %s", s, got)
+		}
+	}
+	if code != 200 || strings.Contains(got, "Heat") || strings.Contains(got, "Film Club") || strings.Contains(got, "/link") {
+		t.Errorf("server page shows other servers: %d %s", code, got)
+	}
+	if _, got := b.open("/server/" + guild); !strings.Contains(got, "Heat") || !strings.Contains(got, `<dt>Commands used</dt><dd class="value">4</dd>`) {
+		t.Errorf("other server: %s", got)
+	}
+	if code, got := b.open("/server/12345"); code != 404 || !strings.Contains(got, "isn&#39;t in that server") {
+		t.Errorf("unknown server: %d %s", code, got)
+	}
+	if _, got := newBrowser(t, b.url).open("/server/901"); strings.Contains(got, "Small") || !strings.Contains(got, "Dashboard password") {
+		t.Errorf("server page without logging in: %s", got)
+	}
+
 	w.store.Close()
+	if code, got := b.open("/server/901"); code != 500 || !strings.Contains(got, "analytics are missing") {
+		t.Errorf("server page without a database: %d %s", code, got)
+	}
 	if got := b.get(); !strings.Contains(got, "analytics are missing") || strings.Contains(got, "Linked members") {
 		t.Errorf("without a database: %s", got)
 	}

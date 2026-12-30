@@ -29,7 +29,7 @@ func TestAnalytics(t *testing.T) {
 	must(t, s.CountUse(ctx, "", "recent"))
 	raw(`INSERT INTO SCHEMA.usage SELECT (now() AT TIME ZONE 'utc')::date - n, 'g', 'grid', 100 + n FROM unnest(ARRAY[29, 30]) n`)
 
-	a, err := s.Analytics(ctx)
+	a, err := s.Analytics(ctx, "")
 	must(t, err)
 	got := fmt.Sprint(a.Users, a.RecentUsers, a.Imported, a.Active, a.Films, a.Seen, a.Logs, a.RecentLogs, a.Reviews)
 	if want := "3 2 2 1 3 4 3 2 1"; got != want {
@@ -52,5 +52,30 @@ func TestAnalytics(t *testing.T) {
 	}
 	if want := now.Truncate(24*time.Hour).AddDate(0, 0, -30); !a.CountedFrom.Equal(want) {
 		t.Errorf("counted from %v, want %v", a.CountedFrom, want)
+	}
+
+	// One server: h has only Dave, g has Dave and one of the two who share an account.
+	must(t, s.Meet(ctx, "h", "1"))
+	must(t, s.CountUse(ctx, "h", "film"))
+	for guild, want := range map[string]string{
+		"g": "2 1 1 1 3 4 3 2 1 | 1 1 | 3 129 | grid taste | Monday (2000) 2 | 1",
+		"h": "1 0 0 1 3 3 3 2 1 | 1 1 | 1 0 | film | Ancient (2000) 1 | 1",
+		"x": "0 0 0 0 0 0 0 0 0 | 0 0 | 0 0 | | | 1",
+	} {
+		a, err := s.Analytics(ctx, guild)
+		must(t, err)
+		names := ""
+		for _, c := range a.Commands {
+			names += c.Name + " "
+		}
+		top := ""
+		if len(a.Popular) > 0 {
+			top = fmt.Sprint(a.Popular[0].Name, " ", a.Popular[0].N, " ")
+		}
+		got := fmt.Sprintf("%v %v %v %v %v %v %v %v %v | %v %v | %v %v | %s| %s| %v", a.Users, a.RecentUsers, a.Imported, a.Active, a.Films, a.Seen, a.Logs,
+			a.RecentLogs, a.Reviews, a.Weeks[11].N, a.Weeks[10].N, a.Days[29].N, a.Days[0].N, names, top, a.Uses["h"])
+		if got != want {
+			t.Errorf("server %s:\n got %s\nwant %s", guild, got, want)
+		}
 	}
 }

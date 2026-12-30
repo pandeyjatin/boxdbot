@@ -40,6 +40,13 @@ const (
 	recentEpoch = `extract(epoch FROM now() - interval '30 days')::bigint`
 	today       = `(now() AT TIME ZONE 'utc')::date`
 	thisWeek    = `date_trunc('week', now() AT TIME ZONE 'utc')`
+
+	// Everything, or one server's share if $1 is its ID.
+	inScope = `WITH
+		people AS (SELECT * FROM users WHERE $1::text = '' OR discord_id IN (SELECT discord_id FROM guild_users WHERE guild_id = $1)),
+		lib AS (SELECT * FROM library WHERE username IN (SELECT username FROM people)),
+		logs AS (SELECT * FROM entries WHERE username IN (SELECT username FROM people)),
+		used AS (SELECT * FROM usage WHERE $1 = '' OR guild_id = $1) `
 )
 
 // CountUse adds to the number of times a command was used in a server today. It
@@ -50,19 +57,22 @@ func (s *Store) CountUse(ctx context.Context, guildID, command string) error {
 	return err
 }
 
-func (s *Store) Analytics(ctx context.Context) (Analytics, error) {
+// Analytics covers everything, or only one server if guildID is not empty: the
+// linked members the bot has met there and the commands used there. Linked and
+// Uses always cover every server.
+func (s *Store) Analytics(ctx context.Context, guildID string) (Analytics, error) {
 	a := Analytics{Linked: map[string]int{}, Uses: map[string]int{}}
 	var from sql.NullTime
-	err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM users),
-		(SELECT count(*) FROM users JOIN accounts USING (username) WHERE linked_at >= `+recentEpoch+`),
-		(SELECT count(*) FROM users JOIN accounts USING (username) WHERE imported_at > 0),
-		(SELECT count(*) FROM users u WHERE EXISTS (SELECT 1 FROM entries e WHERE e.username = u.username AND e.logged_at >= `+recentEpoch+`)),
-		(SELECT count(DISTINCT film_id) FROM library),
-		(SELECT count(*) FROM library),
+	err := s.db.QueryRowContext(ctx, inScope+`SELECT
+		(SELECT count(*) FROM people),
+		(SELECT count(*) FROM people JOIN accounts USING (username) WHERE linked_at >= `+recentEpoch+`),
+		(SELECT count(*) FROM people JOIN accounts USING (username) WHERE imported_at > 0),
+		(SELECT count(*) FROM people u WHERE EXISTS (SELECT 1 FROM entries e WHERE e.username = u.username AND e.logged_at >= `+recentEpoch+`)),
+		(SELECT count(DISTINCT film_id) FROM lib),
+		(SELECT count(*) FROM lib),
 		e.logs, e.recent, e.reviews,
 		(SELECT min(day) FROM usage)
-		FROM (SELECT count(*) logs, count(*) FILTER (WHERE logged_at >= `+recentEpoch+`) recent, count(*) FILTER (WHERE review <> '') reviews FROM entries) e`).
+		FROM (SELECT count(*) logs, count(*) FILTER (WHERE logged_at >= `+recentEpoch+`) recent, count(*) FILTER (WHERE review <> '') reviews FROM logs) e`, guildID).
 		Scan(&a.Users, &a.RecentUsers, &a.Imported, &a.Active, &a.Films, &a.Seen, &a.Logs, &a.RecentLogs, &a.Reviews, &from)
 	if err != nil {
 		return a, err
@@ -75,17 +85,17 @@ func (s *Store) Analytics(ctx context.Context) (Analytics, error) {
 	}{
 		{&a.Weeks, `SELECT '', w, count(e.id)
 			FROM generate_series(` + thisWeek + ` - interval '11 weeks', ` + thisWeek + `, interval '1 week') w
-			LEFT JOIN entries e ON e.logged_at >= extract(epoch FROM w)::bigint AND e.logged_at < extract(epoch FROM w + interval '1 week')::bigint
+			LEFT JOIN logs e ON e.logged_at >= extract(epoch FROM w)::bigint AND e.logged_at < extract(epoch FROM w + interval '1 week')::bigint
 			GROUP BY w ORDER BY w`},
 		{&a.Days, `SELECT '', d, COALESCE(sum(uses), 0)
-			FROM generate_series(` + today + ` - 29, ` + today + `, interval '1 day') d LEFT JOIN usage ON day = d::date
+			FROM generate_series(` + today + ` - 29, ` + today + `, interval '1 day') d LEFT JOIN used ON day = d::date
 			GROUP BY d ORDER BY d`},
-		{&a.Commands, `SELECT command, now(), sum(uses) FROM usage WHERE day > ` + today + ` - 30 GROUP BY command ORDER BY 3 DESC, 1 LIMIT 8`},
+		{&a.Commands, `SELECT command, now(), sum(uses) FROM used WHERE day > ` + today + ` - 30 GROUP BY command ORDER BY 3 DESC, 1 LIMIT 8`},
 		{&a.Popular, `SELECT f.title || CASE WHEN f.year > 0 THEN ' (' || f.year || ')' ELSE '' END, now(), n
-			FROM (SELECT film_id, count(*) n FROM library GROUP BY film_id) l JOIN films f ON f.id = film_id
+			FROM (SELECT film_id, count(*) n FROM lib GROUP BY film_id) l JOIN films f ON f.id = film_id
 			ORDER BY n DESC, f.votes DESC, f.title LIMIT 8`},
 	} {
-		rows, err := s.db.QueryContext(ctx, q.sql)
+		rows, err := s.db.QueryContext(ctx, inScope+q.sql, guildID)
 		if *q.into, err = collect(rows, err, func(r *sql.Rows) (c Count, err error) { return c, r.Scan(&c.Name, &c.Day, &c.N) }); err != nil {
 			return a, err
 		}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>boxdbot dashboard</title>
+<title>{{with .Server}}{{.Name}} - {{end}}boxdbot dashboard</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -32,6 +32,10 @@ li + li { border-top: 1px solid var(--line); }
 .icon { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--line); display: grid; place-items: center; font-weight: 600; }
 .name { flex: 1 1 200px; min-width: 0; }
 .name b { display: block; overflow-wrap: anywhere; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--soft); }
+a:hover { text-decoration-thickness: 2px; }
+.about { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.about h1 { overflow-wrap: anywhere; min-width: 0; }
 .name span { color: var(--soft); font-size: 14px; }
 .state { font-size: 14px; font-weight: 600; color: var(--on); }
 .state.is-off { color: var(--off); }
@@ -100,13 +104,20 @@ details p { margin: 8px 0 12px; }
   <form method="post" action="/dashboard/logout"><button>Log out</button></form>
 </header>
 {{with .Problem}}<p class="problem" role="alert">{{.}}</p>{{end}}
-{{if .Connected}}
+{{with .Server}}
+<a href="/dashboard">All servers</a>
+<div class="about">
+  {{if .Icon}}<img class="icon" src="{{.Icon}}" alt="" width="44" height="44">{{else}}<span class="icon" aria-hidden="true">{{.Initial}}</span>{{end}}
+  <h1>{{.Name}}</h1>
+</div>
+<p class="soft">{{count .Members "member"}}. The bot is turned {{if .Off}}off{{else}}on{{end}} here.</p>
+{{else}}{{if .Connected}}
 <h1>On {{.Here}} {{if eq .Here 1}}server{{else}}servers{{end}}</h1>
 <p class="soft">{{if .Off}}Turned off in {{.Off}} of them{{else if .Here}}Turned on in all of them{{else}}Invite the bot to a server and it will show up here{{end}}</p>
 {{else}}
 <h1>Not connected to Discord yet</h1>
 <p class="soft">Reload this page in a minute. The bot keeps trying, and its log says why if it can't connect.</p>
-{{end}}
+{{end}}{{end}}
 {{if .Tiles}}
 <dl class="tiles">
 {{range .Tiles}}<div><dt>{{.Label}}</dt><dd class="value">{{.Value}}</dd><dd>{{.Note}}</dd></div>
@@ -118,7 +129,7 @@ details p { margin: 8px 0 12px; }
 {{range .Servers}}
 <li>
   {{if .Icon}}<img class="icon" src="{{.Icon}}" alt="" width="44" height="44">{{else}}<span class="icon" aria-hidden="true">{{.Initial}}</span>{{end}}
-  <div class="name"><b>{{.Name}}</b>
+  <div class="name"><b>{{if and .Here $.Tiles}}<a href="/dashboard/server/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</b>
     <span>{{if .Here}}{{count .Members "member"}}{{if $.Tiles}}, {{comma .Linked}} linked, {{count .Uses "command"}} in 30 days{{end}}{{else}}The bot isn't in this server, and stays off if it is invited again{{end}}</span></div>
   <span class="state{{if .Off}} is-off{{end}}">{{if .Off}}Off{{else}}On{{end}}</span>
   <form method="post" action="/dashboard/server">
@@ -142,6 +153,7 @@ details p { margin: 8px 0 12px; }
 {{end}}
 {{if .Tiles}}
 <h2>Activity</h2>
+{{if .Server}}<p class="soft">Linked members are those who have used the bot in this server. Their films count wherever they use it; commands are only the ones used here.</p>{{end}}
 <div class="cards">
 {{range .Charts}}
 <section class="card">

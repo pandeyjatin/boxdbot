@@ -17,8 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"boxdbot/internal/store"
-
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -68,6 +66,7 @@ type dashboardView struct {
 	Login     bool
 	Problem   string
 	Connected bool
+	Server    *serverRow // the one the page is about, nil for all
 	Servers   []serverRow
 	Here, Off int
 	Tiles     []tile // empty if the database can't be reached
@@ -77,8 +76,15 @@ type dashboardView struct {
 
 type tile struct{ Label, Value, Note string }
 
-// analyse fills in everything that comes from the database.
-func (v *dashboardView) analyse(a store.Analytics) {
+// analyse fills in everything that comes from the database, for one server or all.
+// It returns the page's status.
+func (d *dashboard) analyse(r *http.Request, v *dashboardView, guildID string) int {
+	a, err := d.b.store.Analytics(r.Context(), guildID)
+	if err != nil {
+		slog.Error("reading analytics", "err", err)
+		v.Problem = strings.TrimSpace(v.Problem + " I couldn't read the database, so the analytics are missing.")
+		return http.StatusInternalServerError
+	}
 	for i := range v.Servers {
 		s := &v.Servers[i]
 		s.Linked, s.Uses = a.Linked[s.ID], a.Uses[s.ID]
@@ -104,6 +110,7 @@ func (v *dashboardView) analyse(a store.Analytics) {
 		{"Reviews", comma(a.Reviews), "Among those logs"},
 		{"Commands used", comma(days.Total), counted},
 	}
+	return http.StatusOK
 }
 
 func (b *Bot) dashboard() http.Handler {
@@ -114,6 +121,7 @@ func (b *Bot) dashboard() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+dashboardURL, d.show)
+	mux.HandleFunc("GET "+dashboardURL+"/server/{id}", d.showServer)
 	mux.HandleFunc("GET "+dashboardURL+"/", back)
 	mux.HandleFunc("POST "+dashboardURL+"/login", d.login)
 	mux.HandleFunc("POST "+dashboardURL+"/logout", d.logout)
@@ -212,14 +220,28 @@ func (d *dashboard) show(w http.ResponseWriter, r *http.Request) {
 	d.list(w, r, http.StatusOK, "")
 }
 
+// showServer is the page with one server's analytics.
+func (d *dashboard) showServer(w http.ResponseWriter, r *http.Request) {
+	if !d.loggedIn(r) {
+		back(w, r)
+		return
+	}
+	servers, _ := d.b.servers()
+	at := slices.IndexFunc(servers, func(s serverRow) bool { return s.Here && s.ID == r.PathValue("id") })
+	if at < 0 {
+		d.list(w, r, http.StatusNotFound, "The bot isn't in that server.")
+		return
+	}
+	v := dashboardView{Server: &servers[at]}
+	status := d.analyse(r, &v, v.Server.ID)
+	writePage(w, status, v)
+}
+
 func (d *dashboard) list(w http.ResponseWriter, r *http.Request, status int, problem string) {
 	v := dashboardView{Problem: problem}
 	v.Servers, v.Connected = d.b.servers()
-	if a, err := d.b.store.Analytics(r.Context()); err == nil {
-		v.analyse(a)
-	} else {
-		slog.Error("reading analytics", "err", err)
-		status, v.Problem = http.StatusInternalServerError, strings.TrimSpace(problem+" I couldn't read the database, so the analytics are missing.")
+	if got := d.analyse(r, &v, ""); got != http.StatusOK {
+		status = got
 	}
 	for _, s := range v.Servers {
 		if s.Here {
