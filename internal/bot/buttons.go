@@ -104,7 +104,10 @@ func (b *Bot) handleClick(ctx context.Context, i *discordgo.InteractionCreate) {
 		_, err = b.dg.FollowupMessageCreate(i.Interaction, false, &discordgo.WebhookParams{
 			Content: r.text, Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: noMentions()})
 	} else {
-		_, err = b.dg.InteractionResponseEdit(i.Interaction, r.edit())
+		var m *discordgo.Message
+		if m, err = b.dg.InteractionResponseEdit(i.Interaction, r.edit()); err == nil && r.sent != nil {
+			r.sent(m.ID)
+		}
 	}
 	if err != nil {
 		slog.Error("answering click", "command", name, "err", err)

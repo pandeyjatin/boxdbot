@@ -34,6 +34,7 @@ Things to know:
 | --- | --- |
 | `link <username>` | Link a Letterboxd account |
 | `import` | Add full history from a Letterboxd export ZIP |
+| `refresh [me\|server] [@user]` | Check Letterboxd for new logs now, for one member or everyone in the server (change with POLL_MINUTES env variable) |
 | `profile`, `recent`, `review`, `top` | A member's stats, latest logs, latest review and rankings |
 | `affinity [@user]` | Server neighbours: who here has the closest taste, with a score for films, directors, genres and countries |
 | `taste @user [month\|6months\|year\|all]` | Side-by-side comparison, with tabs for films, directors, actors, genres and countries |

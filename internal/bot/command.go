@@ -228,7 +228,7 @@ func slashArgs(d discordgo.ApplicationCommandInteractionData) (map[string]string
 func (b *Bot) member(c *call) (store.User, error) {
 	id := c.args["user"]
 	if id == "" || id == c.userID {
-		u, err := b.store.User(c.ctx, c.userID)
+		u, err := b.user(c.ctx, c.userID)
 		if errors.Is(err, store.ErrNotLinked) {
 			return u, sorry("You haven't linked a Letterboxd account yet. Use `/link` or `%slink <username>`.", b.cfg.Prefix)
 		}
@@ -238,12 +238,16 @@ func (b *Bot) member(c *call) (store.User, error) {
 	if c.guildID == "" || !b.isMember(c.guildID, id) {
 		return store.User{}, sorry("I can only look up people in this server.")
 	}
-	u, err := b.store.User(c.ctx, id)
+	u, err := b.user(c.ctx, id)
 	if errors.Is(err, store.ErrNotLinked) {
 		return u, sorry("<@%s> hasn't linked a Letterboxd account.", id)
 	}
 	if err != nil {
 		return u, err
 	}
-	return u, b.store.Meet(c.ctx, c.guildID, id)
+	return u, b.meet(c.ctx, c.guildID, id)
+}
+
+func (b *Bot) user(ctx context.Context, discordID string) (store.User, error) {
+	return b.users.get(discordID, func() (store.User, error) { return b.store.User(ctx, discordID) })
 }

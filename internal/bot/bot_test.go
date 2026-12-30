@@ -257,7 +257,7 @@ func TestFeedAnnouncements(t *testing.T) {
 		t.Helper()
 		w.skipWaits()
 		w.sent = nil
-		if err := w.update(context.Background(), "dave"); err != nil {
+		if _, err := w.update(context.Background(), "dave"); err != nil {
 			t.Fatal(err)
 		}
 		return w.sent

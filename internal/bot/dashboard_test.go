@@ -20,6 +20,7 @@ const testPassword = "correct horse battery"
 // browser visits the dashboard as a person would, keeping cookies.
 type browser struct {
 	t    *testing.T
+	w    *world
 	url  string
 	http *http.Client
 }
@@ -28,16 +29,17 @@ func (w *world) browser() *browser {
 	w.cfg.Token, w.cfg.DashboardPassword = "token", testPassword
 	srv := httptest.NewServer(w.dashboard())
 	w.t.Cleanup(srv.Close)
-	return newBrowser(w.t, srv.URL)
+	return newBrowser(w, srv.URL)
 }
 
-func newBrowser(t *testing.T, url string) *browser {
+func newBrowser(w *world, url string) *browser {
 	jar, _ := cookiejar.New(nil)
-	return &browser{t, url, &http.Client{Jar: jar}}
+	return &browser{w.t, w, url, &http.Client{Jar: jar}}
 }
 
 func (b *browser) do(r *http.Request) (int, string) {
 	b.t.Helper()
+	b.w.analytics.clear() // it is kept for a minute
 	res, err := b.http.Do(r)
 	if err != nil {
 		b.t.Fatal(err)
@@ -109,7 +111,7 @@ func TestDashboardLogin(t *testing.T) {
 	good := b.http.Jar.Cookies(u)[0].Value
 	_, sig, _ := strings.Cut(good, ".")
 	for _, v := range []string{"", ".", "99999999999." + sig, "99999999999." + d.sign("99999999999")} {
-		x := newBrowser(t, b.url)
+		x := newBrowser(w, b.url)
 		x.http.Jar.SetCookies(u, []*http.Cookie{{Name: loginCookie, Value: v}})
 		if strings.Contains(x.get(), "Film Club") {
 			t.Errorf("cookie %q let someone in", v)
@@ -206,7 +208,7 @@ func TestDashboardAnalytics(t *testing.T) {
 	if code, got := b.open("/server/12345"); code != 404 || !strings.Contains(got, "isn&#39;t in that server") {
 		t.Errorf("unknown server: %d %s", code, got)
 	}
-	if _, got := newBrowser(t, b.url).open("/server/901"); strings.Contains(got, "Small") || !strings.Contains(got, "Dashboard password") {
+	if _, got := newBrowser(w, b.url).open("/server/901"); strings.Contains(got, "Small") || !strings.Contains(got, "Dashboard password") {
 		t.Errorf("server page without logging in: %s", got)
 	}
 
@@ -264,7 +266,7 @@ func TestDashboardServers(t *testing.T) {
 		w.skipWaits()
 		w.sent = nil
 		w.set("dave", item{id, title, 5, "", time.Now().Add(time.Minute)})
-		if err := w.update(ctx, "dave"); err != nil {
+		if _, err := w.update(ctx, "dave"); err != nil {
 			t.Fatal(err)
 		}
 		return len(w.sent)
@@ -297,9 +299,7 @@ func TestDashboardServers(t *testing.T) {
 	}
 
 	// Being removed, invited again and restarted leaves it off.
-	if err := w.store.ForgetGuild(ctx, guild); err != nil {
-		t.Fatal(err)
-	}
+	w.handleRemoval(ctx, &discordgo.GuildDelete{Guild: &discordgo.Guild{ID: guild}})
 	if off, err := w.store.GuildsOff(ctx); err != nil || len(off) != 1 || off[guild] != "Film <Club>" {
 		t.Errorf("saved: %v %v", off, err)
 	}

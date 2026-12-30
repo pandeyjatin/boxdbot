@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"boxdbot/internal/letterboxd"
+	. "boxdbot/internal/store"
 	"boxdbot/internal/store/storetest"
 )
 
@@ -23,10 +24,9 @@ func TestAnalytics(t *testing.T) {
 	must(t, err)
 	must(t, s.SaveExport(ctx, "sam", &letterboxd.Export{Watched: []letterboxd.Rated{{Film: letterboxd.Film{Title: "Monday", Year: 2000}}}}))
 	raw(`UPDATE SCHEMA.accounts SET linked_at = 1000 WHERE username = 'dave'`)
-	for range 3 {
-		must(t, s.CountUse(ctx, "g", "taste"))
-	}
-	must(t, s.CountUse(ctx, "", "recent"))
+	today := now.Format(time.DateOnly)
+	must(t, s.CountUses(ctx, map[Use]int{{today, "g", "taste"}: 2, {today, "", "recent"}: 1}))
+	must(t, s.CountUses(ctx, map[Use]int{{today, "g", "taste"}: 1}))
 	raw(`INSERT INTO SCHEMA.usage SELECT (now() AT TIME ZONE 'utc')::date - n, 'g', 'grid', 100 + n FROM unnest(ARRAY[29, 30]) n`)
 
 	a, err := s.Analytics(ctx, "")
@@ -56,7 +56,7 @@ func TestAnalytics(t *testing.T) {
 
 	// One server: h has only Dave, g has Dave and one of the two who share an account.
 	must(t, s.Meet(ctx, "h", "1"))
-	must(t, s.CountUse(ctx, "h", "film"))
+	must(t, s.CountUses(ctx, map[Use]int{{today, "h", "film"}: 1}))
 	for guild, want := range map[string]string{
 		"g": "2 1 1 1 3 4 3 2 1 | 1 1 | 3 129 | grid taste | Monday (2000) 2 | 1",
 		"h": "1 0 0 1 3 3 3 2 1 | 1 1 | 1 0 | film | Ancient (2000) 1 | 1",

@@ -14,6 +14,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: POLL_MINUTES
-        value: "30"
+        sync: false # set it under Environment; 30 if empty
       - key: DASHBOARD_PASSWORD
         generateValue: true # Render makes one up; read it under Environment

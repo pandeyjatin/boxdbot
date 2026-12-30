@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -145,8 +146,8 @@ func OpenSchema(ctx context.Context, url, name string) (*Store, error) {
 		_, err := c.Exec(ctx, `SET search_path TO `+quoted)
 		return err
 	}))
-	db.SetMaxOpenConns(4) // free plans allow few connections
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetMaxOpenConns(4)                   // free plans allow few connections
+	db.SetConnMaxIdleTime(10 * time.Minute) // longer than between checks for due feeds, which keep one ready
 	db.SetConnMaxLifetime(30 * time.Minute)
 	s := &Store{db}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -709,8 +710,13 @@ type LibraryFilm struct {
 // Library returns a member's films, best first, without their overviews: whole
 // libraries are large and free database plans meter what they send.
 func (s *Store) Library(ctx context.Context, username string) ([]LibraryFilm, error) {
+	return s.BestFilms(ctx, username, math.MaxInt32)
+}
+
+// BestFilms returns the start of a member's library.
+func (s *Store) BestFilms(ctx context.Context, username string, limit int) ([]LibraryFilm, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+strings.Replace(filmCols, "f.overview", "''", 1)+`, l.rating, l.liked, l.added
-		FROM library l JOIN films f ON f.id = l.film_id WHERE l.username = $1 ORDER BY l.rating DESC, l.liked DESC, f.title`, username)
+		FROM library l JOIN films f ON f.id = l.film_id WHERE l.username = $1 ORDER BY l.rating DESC, l.liked DESC, f.title LIMIT $2`, username, limit)
 	return collect(rows, err, func(r *sql.Rows) (l LibraryFilm, err error) {
 		var x filmScan
 		err = r.Scan(append(x.dest(), &l.Rating, &l.Liked, &l.Added)...)

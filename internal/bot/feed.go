@@ -2,6 +2,8 @@ package bot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -66,48 +68,68 @@ func sleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// update fetches an account's feed, stores it and announces what is new.
-func (b *Bot) update(ctx context.Context, username string) error {
+// update fetches an account's feed, stores it and announces what is new. It
+// returns how much that was.
+func (b *Bot) update(ctx context.Context, username string) (int, error) {
 	feed, err := b.fetch(ctx, username)
 	if err != nil {
-		return err
+		return 0, err
+	}
+	// Most checks find nothing new. Saving would then rewrite every entry as it is.
+	j, err := json.Marshal(feed)
+	if err != nil {
+		return 0, err
+	}
+	hash := sha256.Sum256(j)
+	b.mu.Lock()
+	old, known := b.feeds[username]
+	b.mu.Unlock()
+	if known && old == hash {
+		return 0, b.store.Touch(ctx, username)
 	}
 	news, err := b.store.SaveFeed(ctx, username, feed)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	b.mu.Lock()
+	b.feeds[username] = hash
+	b.mu.Unlock()
+	b.changed(username)
 	b.wakeMeta()
 	if len(news) > 0 {
 		b.announce(ctx, username, news)
 	}
-	return nil
+	return len(news), nil
+}
+
+func (b *Bot) fetchedRecently(username string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return time.Since(b.lastFetch[username]) < refreshGap
 }
 
 // refresh brings an account up to date before a command shows it. Failure is
 // fine: the command then shows what is stored.
 func (b *Bot) refresh(ctx context.Context, username string) {
-	b.mu.Lock()
-	recent := time.Since(b.lastFetch[username]) < refreshGap
-	b.mu.Unlock()
-	if recent {
+	if b.fetchedRecently(username) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := b.update(ctx, username); err != nil {
+	if _, err := b.update(ctx, username); err != nil {
 		slog.Warn("refreshing", "account", username, "err", err)
 	}
 }
 
 func (b *Bot) pollLoop(ctx context.Context) {
-	for sleep(ctx, 30*time.Second) {
+	for wait := 30 * time.Second; sleep(ctx, wait); wait = 5 * time.Minute {
 		due, err := b.store.DuePolls(ctx, b.cfg.Poll)
 		if err != nil {
 			slog.Error("listing accounts to check", "err", err)
 			continue
 		}
 		for _, username := range due {
-			err := b.update(ctx, username)
+			_, err := b.update(ctx, username)
 			if ctx.Err() != nil {
 				return
 			}
@@ -324,5 +346,10 @@ func (b *Bot) fetchMeta(ctx context.Context, f store.Film) error {
 	if err != nil {
 		return err
 	}
-	return b.store.SaveMeta(ctx, f.ID, d)
+	if err := b.store.SaveMeta(ctx, f.ID, d); err != nil {
+		return err
+	}
+	b.libraries.clear() // any of them may hold this film
+	b.overlap.clear()
+	return nil
 }

@@ -43,6 +43,9 @@ func commands() []*command {
 		{name: "profile", aliases: []string{"p"}, desc: "Show a member's film stats", opts: []option{who}, run: (*Bot).profile},
 		{name: "recent", aliases: []string{"r", "rc", "diary"}, desc: "Show the latest logged films", opts: []option{who}, run: (*Bot).recent},
 		{name: "review", aliases: []string{"rv"}, desc: "Show the latest review", opts: []option{who}, run: (*Bot).review},
+		{name: "refresh", aliases: []string{"update"}, desc: "Check Letterboxd for new logs now", opts: []option{
+			{name: "who", desc: "Only you, or everyone here. Defaults to me", kind: optChoice, choices: []string{"me", "server"}},
+			{name: "user", desc: "Someone else to check", kind: optUser}}, run: (*Bot).refreshNow},
 		{name: "top", desc: "Rank what a member watches most", opts: []option{
 			{name: "by", desc: "What to rank", kind: optChoice, choices: []string{"films", "directors", "actors", "genres", "decades"}}, who}, run: (*Bot).top},
 		{name: "affinity", aliases: []string{"aff", "n", "neighbours", "neighbors", "soulmates"}, desc: "Rank who here has the closest taste in films",
@@ -101,11 +104,13 @@ func (b *Bot) link(c *call) (*reply, error) {
 	if err := b.store.Link(c.ctx, c.userID, name, feed.DisplayName); err != nil {
 		return nil, err
 	}
+	b.forget(c.userID, name)
 	if _, err := b.store.SaveFeed(c.ctx, name, feed); err != nil {
 		return nil, err
 	}
+	b.changed(name)
 	if c.guildID != "" {
-		if err := b.store.Meet(c.ctx, c.guildID, c.userID); err != nil {
+		if err := b.meet(c.ctx, c.guildID, c.userID); err != nil {
 			return nil, err
 		}
 	}
@@ -144,8 +149,9 @@ func (b *Bot) importData(c *call) (*reply, error) {
 	if err := b.store.SaveExport(c.ctx, u.Username, ex); err != nil {
 		return nil, err
 	}
+	b.forget(c.userID, u.Username) // also makes the next line save the feed even if it is unchanged
 	// The feed is newer than the export, so let it have the last word.
-	if err := b.update(c.ctx, u.Username); err != nil && c.ctx.Err() != nil {
+	if _, err := b.update(c.ctx, u.Username); err != nil && c.ctx.Err() != nil {
 		return nil, err
 	}
 	b.wakeMeta()
@@ -184,6 +190,7 @@ func (b *Bot) unlink(c *call) (*reply, error) {
 	if err := b.store.Unlink(c.ctx, c.userID); err != nil {
 		return nil, err
 	}
+	b.forget(c.userID, u.Username)
 	return &reply{text: fmt.Sprintf("Unlinked `%s` and deleted your data.", u.Username)}, nil
 }
 
@@ -195,6 +202,7 @@ func (b *Bot) setAnnounce(c *call) (*reply, error) {
 	if err := b.store.SetAnnounce(c.ctx, c.userID, on); err != nil {
 		return nil, err
 	}
+	b.users.drop(func(k string) bool { return k == c.userID })
 	if on {
 		return &reply{text: "Your new logs will be posted in servers that have a feed."}, nil
 	}
@@ -204,11 +212,26 @@ func (b *Bot) setAnnounce(c *call) (*reply, error) {
 // ---- stats ----
 
 func (b *Bot) library(ctx context.Context, u store.User) ([]store.LibraryFilm, error) {
-	lib, err := b.store.Library(ctx, u.Username)
+	lib, err := b.libraries.get(u.Username, func() ([]store.LibraryFilm, error) { return b.store.Library(ctx, u.Username) })
 	if err == nil && len(lib) == 0 {
 		err = sorry("`%s` has no films logged yet.", u.Username)
 	}
 	return lib, err
+}
+
+// best is the first n films of a member's library. It fetches no more than those.
+func (b *Bot) best(ctx context.Context, u store.User, n int) ([]store.LibraryFilm, error) {
+	lib, ok := b.libraries.peek(u.Username)
+	if !ok {
+		var err error
+		if lib, err = b.store.BestFilms(ctx, u.Username, n); err != nil {
+			return nil, err
+		}
+	}
+	if len(lib) == 0 {
+		return nil, sorry("`%s` has no films logged yet.", u.Username)
+	}
+	return lib[:min(n, len(lib))], nil
 }
 
 // partial explains thin results for members who have not imported.
@@ -263,7 +286,7 @@ func (b *Bot) profile(c *call) (*reply, error) {
 	if p := tmdb.ImageURL(lib[0].Poster, "w342"); p != "" {
 		em.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: p}
 	}
-	return &reply{embed: em}, nil
+	return &reply{embed: em, buttons: [][]button{{c.again("profile", "Refresh", false)}}}, nil
 }
 
 func genresOf(f store.Film) []string    { return f.Genres }
@@ -316,7 +339,7 @@ func (b *Bot) recent(c *call) (*reply, error) {
 	if p := tmdb.ImageURL(es[0].Poster, "w342"); p != "" {
 		em.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: p}
 	}
-	return &reply{embed: em}, nil
+	return &reply{embed: em, buttons: [][]button{{c.again("recent", "Refresh", false)}}}, nil
 }
 
 func (b *Bot) review(c *call) (*reply, error) {
@@ -349,17 +372,21 @@ func (b *Bot) top(c *call) (*reply, error) {
 	if err != nil {
 		return nil, err
 	}
-	lib, err := b.library(c.ctx, u)
-	if err != nil {
-		return nil, err
-	}
 	by := c.or("by", "films")
 	var lines []string
 	if by == "films" {
-		for i, f := range lib[:min(10, len(lib))] {
+		lib, err := b.best(c.ctx, u, 10)
+		if err != nil {
+			return nil, err
+		}
+		for i, f := range lib {
 			lines = append(lines, fmt.Sprintf("%d. %s", i+1, filmLine(f.Film, f.Rating, f.Liked)))
 		}
 	} else {
+		lib, err := b.library(c.ctx, u)
+		if err != nil {
+			return nil, err
+		}
 		of := map[string]func(store.Film) []string{"directors": directorsOf, "actors": actorsOf, "genres": genresOf, "decades": decade}[by]
 		tally := stats.Top(lib, of)
 		if len(tally) == 0 {
@@ -434,7 +461,7 @@ func (b *Bot) iceberg(c *call) (*reply, error) {
 	if known == 0 {
 		return nil, errNoMeta
 	}
-	img, err := render.Iceberg(u.Username, periodNames[period], names)
+	img, err := b.draw(c.ctx, func() ([]byte, error) { return render.Iceberg(u.Username, periodNames[period], names) })
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +554,7 @@ func (b *Bot) receipt(c *call) (*reply, error) {
 	for _, f := range lib[:min(12, len(lib))] {
 		r.Items = append(r.Items, render.Item{Title: f.Title, Rating: f.Rating, Minutes: f.Runtime})
 	}
-	img, err := render.DrawReceipt(r)
+	img, err := b.draw(c.ctx, func() ([]byte, error) { return render.DrawReceipt(r) })
 	if err != nil {
 		return nil, err
 	}
@@ -549,11 +576,11 @@ func (b *Bot) grid(c *call) (*reply, error) {
 	}
 	of := c.or("of", "recent")
 	if of == "top" {
-		lib, err := b.library(c.ctx, u)
+		lib, err := b.best(c.ctx, u, want)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range lib[:min(want, len(lib))] {
+		for _, f := range lib {
 			add(f.Film, f.Rating)
 		}
 	} else {
@@ -573,23 +600,53 @@ func (b *Bot) grid(c *call) (*reply, error) {
 	if len(frames) == 0 {
 		return nil, sorry("`%s` has no diary entries yet.", u.Username)
 	}
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 6)
+	key := strconv.Itoa(size)
 	for i, f := range films {
-		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			if frames[i].Still = b.fetchImage(c.ctx, f.Backdrop, "w780"); frames[i].Still == nil {
-				frames[i].Poster = b.fetchImage(c.ctx, f.Poster, "w342")
-			}
-		})
+		key += fmt.Sprintf("|%q %v %s %s", f.Title, frames[i].Rating, f.Backdrop, f.Poster)
 	}
-	wg.Wait()
-	img, err := render.Filmstrip(frames, min(size, len(frames)))
-	if err != nil {
-		return nil, err
+	img, ok := b.grids.peek(key)
+	if !ok {
+		complete := true
+		img, err = b.draw(c.ctx, func() ([]byte, error) {
+			var wg sync.WaitGroup
+			slots := make(chan struct{}, 6)
+			for i, f := range films {
+				wg.Go(func() {
+					slots <- struct{}{}
+					defer func() { <-slots }()
+					if frames[i].Still = b.fetchImage(c.ctx, f.Backdrop, "w780"); frames[i].Still == nil {
+						frames[i].Poster = b.fetchImage(c.ctx, f.Poster, "w342")
+					}
+				})
+			}
+			wg.Wait()
+			for i, f := range films {
+				if x := frames[i]; x.Still == nil && (f.Backdrop != "" || (x.Poster == nil && f.Poster != "")) {
+					complete = false // a download failed, which may work next time
+				}
+			}
+			return render.Filmstrip(frames, min(size, len(frames)))
+		})
+		if err != nil {
+			return nil, err
+		}
+		if complete {
+			b.grids.put(key, img)
+		}
 	}
 	return picture(u, of+" films", img), nil
+}
+
+// draw makes a picture once a slot is free. Hosts like Render's free plan have a
+// fraction of a processor, which many pictures at once would keep from all else.
+func (b *Bot) draw(ctx context.Context, f func() ([]byte, error)) ([]byte, error) {
+	select {
+	case b.drawing <- struct{}{}:
+		defer func() { <-b.drawing }()
+		return f()
+	case <-ctx.Done():
+		return nil, sorry("I'm busy drawing other pictures. Try again in a minute.")
+	}
 }
 
 // fetchImage gets a picture from TMDB, or nil if there is none to be had.

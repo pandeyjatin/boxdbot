@@ -44,14 +44,27 @@ type Bot struct {
 	send         func(channelID string, m *discordgo.MessageSend) (messageID string, err error)
 
 	jumbles jumbles
+	life    context.Context // ends when the bot stops
+	drawing chan struct{}   // a slot for each picture being drawn
 
-	mu           sync.Mutex
-	lastUse      map[string]time.Time // by Discord user
-	lastFetch    map[string]time.Time // by Letterboxd username
-	nextRequest  time.Time
-	blockedUntil time.Time
-	members      map[[2]string]time.Time // confirmed memberships
-	off          map[string]string       // names of servers the bot is turned off in, by ID
+	// Answers kept in memory to spare the database. changed and forget clear them.
+	users     cache[string, store.User]                // by Discord ID
+	libraries cache[string, []store.LibraryFilm]       // by Letterboxd username
+	overlap   cache[string, map[string]*store.Overlap] // by everyone compared
+	met       cache[[2]string, struct{}]               // server and member, recorded in the database
+	grids     cache[string, []byte]                    // by everything in the picture
+	analytics cache[string, store.Analytics]           // by server, for the dashboard
+
+	mu            sync.Mutex
+	lastUse       map[string]time.Time // by Discord user
+	lastFetch     map[string]time.Time // by Letterboxd username
+	nextRequest   time.Time
+	blockedUntil  time.Time
+	members       map[[2]string]time.Time // confirmed memberships
+	feeds         map[string][32]byte     // hash of each account's feed as last saved
+	uses          map[store.Use]int       // commands not yet counted in the database
+	serverRefresh map[string]time.Time    // when each server was last refreshed by hand
+	off           map[string]string       // names of servers the bot is turned off in, by ID
 }
 
 func newBot(cfg config.Config, st *store.Store) *Bot {
@@ -60,8 +73,17 @@ func newBot(cfg config.Config, st *store.Store) *Bot {
 		http:   &http.Client{Timeout: 30 * time.Second},
 		byName: map[string]*command{}, kick: make(chan struct{}, 1),
 		lastUse: map[string]time.Time{}, lastFetch: map[string]time.Time{}, members: map[[2]string]time.Time{},
-		off:     map[string]string{},
-		jumbles: jumbles{active: map[string]*jumble{}, recent: map[string][]int64{}},
+		off:  map[string]string{},
+		life: context.Background(), drawing: make(chan struct{}, 2),
+		feeds: map[string][32]byte{}, uses: map[store.Use]int{}, serverRefresh: map[string]time.Time{},
+
+		users:     cache[string, store.User]{ttl: 5 * time.Minute, max: 1000},
+		libraries: cache[string, []store.LibraryFilm]{ttl: 5 * time.Minute, max: 50_000, size: func(l []store.LibraryFilm) int { return len(l) + 1 }},
+		overlap:   cache[string, map[string]*store.Overlap]{ttl: 5 * time.Minute, max: 5000, size: func(m map[string]*store.Overlap) int { return len(m) + 1 }},
+		met:       cache[[2]string, struct{}]{ttl: time.Hour, max: 5000},
+		grids:     cache[string, []byte]{ttl: 10 * time.Minute, max: 10 << 20, size: func(p []byte) int { return len(p) }},
+		analytics: cache[string, store.Analytics]{ttl: time.Minute, max: 50},
+		jumbles:   jumbles{active: map[string]*jumble{}, recent: map[string][]int64{}},
 	}
 	for _, c := range commands() {
 		for _, n := range append([]string{c.name}, c.aliases...) {
@@ -86,20 +108,13 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, web *http.Serv
 	if err != nil {
 		return err
 	}
-	b.dg = dg
+	b.dg, b.life = dg, ctx
 	b.isMember, b.checkChannel, b.send = b.discordIsMember, b.discordCheckChannel, b.discordSend
 	dg.Identify.Intents = discordgo.IntentsGuilds | discordgo.IntentsGuildMessages |
 		discordgo.IntentsDirectMessages | discordgo.IntentMessageContent
 	dg.AddHandler(func(_ *discordgo.Session, i *discordgo.InteractionCreate) { b.handleInteraction(ctx, i) })
 	dg.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageCreate) { b.handleMessage(ctx, m) })
-	dg.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildDelete) {
-		if g.Unavailable {
-			return // an outage, not a removal
-		}
-		if err := b.store.ForgetGuild(ctx, g.ID); err != nil {
-			slog.Error("forgetting server", "guild", g.ID, "err", err)
-		}
-	})
+	dg.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildDelete) { b.handleRemoval(ctx, g) })
 	if cfg.DashboardPassword != "" {
 		d := b.dashboard()
 		web.Handle(dashboardURL, d)
@@ -125,8 +140,16 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, web *http.Serv
 
 	b.bg.Go(func() { b.pollLoop(ctx) })
 	b.bg.Go(func() { b.metaLoop(ctx) })
+	b.bg.Go(func() {
+		for sleep(ctx, time.Minute) {
+			b.saveUses(ctx)
+		}
+	})
 	<-ctx.Done()
 	b.bg.Wait()
+	last, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	b.saveUses(last)
 	return nil
 }
 
@@ -287,14 +310,71 @@ func (b *Bot) execute(cmd *command, c *call, manager func() bool) *reply {
 		return &reply{text: "Usage: `" + cmd.usage(b.cfg.Prefix) + "`"}
 	}
 	if c.guildID != "" {
-		if err := b.store.Meet(c.ctx, c.guildID, c.userID); err != nil {
+		if err := b.meet(c.ctx, c.guildID, c.userID); err != nil {
 			slog.Error("recording member", "err", err)
 		}
 	}
-	if err := b.store.CountUse(c.ctx, c.guildID, cmd.name); err != nil {
-		slog.Error("counting command", "err", err)
-	}
+	b.mu.Lock()
+	b.uses[store.Use{Day: time.Now().UTC().Format(time.DateOnly), GuildID: c.guildID, Command: cmd.name}]++
+	b.mu.Unlock()
 	return b.run(cmd, c)
+}
+
+// handleRemoval forgets a server the bot was removed from.
+func (b *Bot) handleRemoval(ctx context.Context, g *discordgo.GuildDelete) {
+	if g.Unavailable {
+		return // an outage, not a removal
+	}
+	if err := b.store.ForgetGuild(ctx, g.ID); err != nil {
+		slog.Error("forgetting server", "guild", g.ID, "err", err)
+	}
+	b.met.drop(func(k [2]string) bool { return k[0] == g.ID })
+}
+
+// saveUses adds the commands used since last time to the database, so that each
+// command does not have to.
+func (b *Bot) saveUses(ctx context.Context) {
+	b.mu.Lock()
+	uses := b.uses
+	b.uses = map[store.Use]int{}
+	b.mu.Unlock()
+	if len(uses) == 0 {
+		return
+	}
+	if err := b.store.CountUses(ctx, uses); err != nil {
+		slog.Error("counting commands", "err", err)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for u, n := range uses { // try again next time
+			b.uses[u] += n
+		}
+	}
+}
+
+// meet records that a member is in a server, unless that was done lately.
+func (b *Bot) meet(ctx context.Context, guildID, userID string) error {
+	_, err := b.met.get([2]string{guildID, userID}, func() (struct{}, error) {
+		return struct{}{}, b.store.Meet(ctx, guildID, userID)
+	})
+	return err
+}
+
+// changed drops what is remembered about an account after its films changed.
+// Comparisons involve several accounts, so all of those go.
+func (b *Bot) changed(username string) {
+	b.libraries.drop(func(k string) bool { return k == username })
+	b.overlap.clear()
+}
+
+// forget drops what is remembered about a member whose link changed. Meeting an
+// unlinked member records nothing, so that has to happen again too.
+func (b *Bot) forget(userID, username string) {
+	b.users.drop(func(k string) bool { return k == userID })
+	b.met.drop(func(k [2]string) bool { return k[1] == userID })
+	b.changed(username)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.feeds, username)
 }
 
 // run turns whatever goes wrong in a command into a reply.
@@ -384,6 +464,7 @@ func (b *Bot) discordIsMember(guildID, userID string) bool {
 			if err := b.store.Leave(context.Background(), guildID, userID); err != nil {
 				slog.Error("forgetting member", "err", err)
 			}
+			b.met.drop(func(x [2]string) bool { return x == k })
 		}
 		return false
 	}

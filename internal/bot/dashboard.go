@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"boxdbot/internal/store"
+
 	"github.com/bwmarrin/discordgo"
 )
 
@@ -79,7 +81,10 @@ type tile struct{ Label, Value, Note string }
 // analyse fills in everything that comes from the database, for one server or all.
 // It returns the page's status.
 func (d *dashboard) analyse(r *http.Request, v *dashboardView, guildID string) int {
-	a, err := d.b.store.Analytics(r.Context(), guildID)
+	a, err := d.b.analytics.get(guildID, func() (store.Analytics, error) {
+		d.b.saveUses(r.Context())
+		return d.b.store.Analytics(r.Context(), guildID)
+	})
 	if err != nil {
 		slog.Error("reading analytics", "err", err)
 		v.Problem = strings.TrimSpace(v.Problem + " I couldn't read the database, so the analytics are missing.")

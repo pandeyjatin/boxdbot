@@ -29,7 +29,10 @@ func (b *Bot) filmsIn(ctx context.Context, u store.User, period string) ([]store
 
 // overlaps compares someone with others, counting the last 90 days as recent.
 func (b *Bot) overlaps(ctx context.Context, me store.User, others []string) (map[string]*store.Overlap, error) {
-	return b.store.Overlaps(ctx, me.Username, others, time.Now().AddDate(0, 0, -90).Format(time.DateOnly))
+	key := me.Username + " " + strings.Join(others, " ")
+	return b.overlap.get(key, func() (map[string]*store.Overlap, error) {
+		return b.store.Overlaps(ctx, me.Username, others, time.Now().AddDate(0, 0, -90).Format(time.DateOnly))
+	})
 }
 
 func breakdown(a stats.Affinity) string {

@@ -49,11 +49,21 @@ const (
 		used AS (SELECT * FROM usage WHERE $1 = '' OR guild_id = $1) `
 )
 
-// CountUse adds to the number of times a command was used in a server today. It
-// does not keep who used it.
-func (s *Store) CountUse(ctx context.Context, guildID, command string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO usage (day, guild_id, command, uses) VALUES (`+today+`, $1, $2, 1)
-		ON CONFLICT (day, guild_id, command) DO UPDATE SET uses = usage.uses + 1`, guildID, command)
+// Use is a command used in a server ("" for direct messages) on a day in UTC. It
+// does not say who used it.
+type Use struct{ Day, GuildID, Command string }
+
+// CountUses adds to the number of times commands were used.
+func (s *Store) CountUses(ctx context.Context, uses map[Use]int) error {
+	var days, guilds, commands []string
+	var counts []int64
+	for u, n := range uses {
+		days, guilds, commands, counts = append(days, u.Day), append(guilds, u.GuildID), append(commands, u.Command), append(counts, int64(n))
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO usage (day, guild_id, command, uses)
+		SELECT day::date, guild_id, command, uses FROM unnest($1::text[], $2::text[], $3::text[], $4::bigint[]) AS x(day, guild_id, command, uses)
+		ORDER BY 1, 2, 3 -- the same order everywhere, so two copies of the bot cannot deadlock
+		ON CONFLICT (day, guild_id, command) DO UPDATE SET uses = usage.uses + excluded.uses`, days, guilds, commands, counts)
 	return err
 }
 
