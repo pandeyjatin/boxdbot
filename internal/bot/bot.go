@@ -120,6 +120,7 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, web *http.Serv
 		discordgo.IntentsDirectMessages | discordgo.IntentMessageContent
 	dg.AddHandler(func(_ *discordgo.Session, i *discordgo.InteractionCreate) { b.handleInteraction(ctx, i) })
 	dg.AddHandler(func(_ *discordgo.Session, m *discordgo.MessageCreate) { b.handleMessage(ctx, m) })
+	dg.AddHandler(func(*discordgo.Session, *discordgo.Ready) { b.showPresence() }) // each new connection starts without one
 	dg.AddHandler(func(_ *discordgo.Session, g *discordgo.GuildDelete) { b.handleRemoval(ctx, g) })
 	if cfg.DashboardPassword != "" {
 		d := b.dashboard()
@@ -146,6 +147,7 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, web *http.Serv
 
 	b.bg.Go(func() { b.pollLoop(ctx) })
 	b.bg.Go(func() { b.metaLoop(ctx) })
+	b.bg.Go(func() { b.presenceLoop(ctx) })
 	b.bg.Go(func() {
 		for sleep(ctx, time.Minute) {
 			b.saveUses(ctx)
