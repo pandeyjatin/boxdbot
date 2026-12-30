@@ -191,7 +191,7 @@ func (b *Bot) post(ctx context.Context, feed store.GuildFeed, u store.User, news
 	if skipped > 0 {
 		msg.Embeds[0].Footer = &discordgo.MessageEmbedFooter{Text: "and " + plural(skipped, "earlier film")}
 	}
-	if err := b.send(feed.Channel, msg); err != nil {
+	if _, err := b.send(feed.Channel, msg); err != nil {
 		slog.Warn("posting to feed", "guild", feed.GuildID, "err", err)
 		if restCode(err) == discordgo.ErrCodeUnknownChannel {
 			feed.Mode = "off"

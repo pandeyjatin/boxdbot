@@ -704,6 +704,25 @@ func (s *Store) Library(ctx context.Context, username string) ([]LibraryFilm, er
 	})
 }
 
+// JumbleFilm picks a film from a member's library for others to guess. It chooses
+// at random but leans towards well-known ones, and leaves out titles that are too
+// long, too short or not in letters. Nothing else of the library is fetched.
+func (s *Store) JumbleFilm(ctx context.Context, username string, skip []int64) (l LibraryFilm, ok bool, err error) {
+	if skip == nil {
+		skip = []int64{}
+	}
+	var x filmScan
+	err = s.db.QueryRowContext(ctx, `SELECT `+filmCols+`, l.rating, l.liked, l.added FROM library l JOIN films f ON f.id = l.film_id
+		WHERE l.username = $1 AND f.state = 1 AND f.title ~ '[[:alpha:]]{4}' AND char_length(f.title) <= 40 AND f.id <> ALL($2)
+		ORDER BY ln(1 - random()) / power(ln(f.votes + 3), 3) DESC LIMIT 1`, username, skip).
+		Scan(append(x.dest(), &l.Rating, &l.Liked, &l.Added)...)
+	if errors.Is(err, sql.ErrNoRows) {
+		return l, false, nil
+	}
+	l.Film = x.film()
+	return l, err == nil, err
+}
+
 type LogEntry struct {
 	Film
 	Watched  string

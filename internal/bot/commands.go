@@ -61,6 +61,7 @@ func commands() []*command {
 			opts: []option{{name: "title", desc: "Film title, with a year if needed", kind: optText, required: true}}, run: (*Bot).film},
 		{name: "director", aliases: []string{"dir", "whoknowsdirector", "wkd"}, desc: "Show who here has seen a director's films, and which ones", guild: true,
 			opts: []option{{name: "name", desc: "Director's name, or part of it", kind: optText, required: true}}, run: (*Bot).director},
+		{name: "jumble", aliases: []string{"j", "jum"}, desc: "Guess a film from your library by its scrambled title", run: (*Bot).jumble, click: (*Bot).clickJumble},
 		{name: "watchlist", aliases: []string{"wl", "pick"}, desc: "Pick a film from your watchlist, or one you share with someone", opts: []option{other}, run: (*Bot).watchlist},
 		{name: "leaderboard", aliases: []string{"lb"}, desc: "Rank this server's members", guild: true, opts: []option{
 			{name: "by", desc: "Defaults to films", kind: optChoice, choices: []string{"films", "hours", "year"}}}, run: (*Bot).leaderboard},

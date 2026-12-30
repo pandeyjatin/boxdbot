@@ -235,6 +235,49 @@ func TestOverlaps(t *testing.T) {
 	}
 }
 
+func TestJumbleFilm(t *testing.T) {
+	s := open(t)
+	must(t, s.Link(ctx, "1", "dave", "Dave"))
+	ex := &letterboxd.Export{}
+	titles := map[string]int{"Heat": 9000, "Obscure": 1, "Up": 9000, "1917": 9000, "Se7en": 9000, "No Details": -1,
+		"The Lord of the Rings: The Fellowship of the Ring": 9000}
+	for title := range titles {
+		ex.Ratings = append(ex.Ratings, letterboxd.Rated{Film: letterboxd.Film{Title: title}, Rating: 4})
+	}
+	must(t, s.SaveExport(ctx, "dave", ex))
+	films, err := s.FilmsWithoutMeta(ctx, 10)
+	must(t, err)
+	for _, f := range films {
+		if v := titles[f.Title]; v >= 0 {
+			must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Votes: v}))
+		}
+	}
+	got := map[string]int{}
+	var heat int64
+	for range 100 {
+		f, ok, err := s.JumbleFilm(ctx, "dave", nil)
+		must(t, err)
+		if !ok || f.Rating != 4 {
+			t.Fatalf("%v %+v", ok, f)
+		}
+		got[f.Title]++
+		if f.Title == "Heat" {
+			heat = f.ID
+		}
+	}
+	if len(got) > 2 || got["Heat"] < 80 {
+		t.Errorf("picked %v", got)
+	}
+	f, ok, err := s.JumbleFilm(ctx, "dave", []int64{heat})
+	must(t, err)
+	if !ok || f.Title != "Obscure" {
+		t.Errorf("skipping Heat gave %q", f.Title)
+	}
+	if _, ok, err := s.JumbleFilm(ctx, "nobody", nil); ok || err != nil {
+		t.Errorf("empty library: %v %v", ok, err)
+	}
+}
+
 func TestDirector(t *testing.T) {
 	s := open(t)
 	add := func(id string, films ...string) {

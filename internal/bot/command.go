@@ -45,6 +45,8 @@ type command struct {
 	private bool // slash replies are visible only to the caller
 	secret  bool // prefix form is refused in servers, see handleMessage
 	run     func(*Bot, *call) (*reply, error)
+	// click handles the command's buttons. Without it they run the command again.
+	click func(b *Bot, ctx context.Context, i *discordgo.InteractionCreate, cmd *command, userID string, args map[string]string)
 }
 
 func (c *command) usage(prefix string) string {
@@ -68,11 +70,12 @@ func (c *command) usage(prefix string) string {
 
 // call is one use of a command, whichever way it arrived.
 type call struct {
-	ctx     context.Context
-	guildID string
-	userID  string
-	args    map[string]string
-	file    *discordgo.MessageAttachment
+	ctx       context.Context
+	guildID   string
+	channelID string
+	userID    string
+	args      map[string]string
+	file      *discordgo.MessageAttachment
 }
 
 func (c *call) int(name string, def int) int {
@@ -95,6 +98,7 @@ type reply struct {
 	image   []byte
 	buttons [][]button // rows
 	failed  bool       // text says what went wrong
+	sent    func(messageID string)
 }
 
 // userError is a message meant for the person who ran the command.

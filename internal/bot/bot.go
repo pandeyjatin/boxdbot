@@ -41,7 +41,9 @@ type Bot struct {
 	// Discord calls the commands need, replaceable in tests.
 	isMember     func(guildID, userID string) bool
 	checkChannel func(guildID, channelID string) error
-	send         func(channelID string, m *discordgo.MessageSend) error
+	send         func(channelID string, m *discordgo.MessageSend) (messageID string, err error)
+
+	jumbles jumbles
 
 	mu           sync.Mutex
 	lastUse      map[string]time.Time // by Discord user
@@ -57,6 +59,7 @@ func newBot(cfg config.Config, st *store.Store) *Bot {
 		http:   &http.Client{Timeout: 30 * time.Second},
 		byName: map[string]*command{}, kick: make(chan struct{}, 1),
 		lastUse: map[string]time.Time{}, lastFetch: map[string]time.Time{}, members: map[[2]string]time.Time{},
+		jumbles: jumbles{active: map[string]*jumble{}, recent: map[string][]int64{}},
 	}
 	for _, c := range commands() {
 		for _, n := range append([]string{c.name}, c.aliases...) {
@@ -158,6 +161,13 @@ func (b *Bot) handleInteraction(ctx context.Context, i *discordgo.InteractionCre
 		user = i.Member.User
 		manager = i.Member.Permissions&(discordgo.PermissionManageGuild|discordgo.PermissionAdministrator) != 0
 	}
+	args, file := slashArgs(data)
+	b.respond(ctx, i, cmd, user.ID, args, file, manager)
+}
+
+// respond runs a command and answers an interaction with a new message.
+func (b *Bot) respond(ctx context.Context, i *discordgo.InteractionCreate, cmd *command, userID string,
+	args map[string]string, file *discordgo.MessageAttachment, manager bool) {
 	var flags discordgo.MessageFlags
 	if cmd.private {
 		flags = discordgo.MessageFlagsEphemeral
@@ -171,12 +181,14 @@ func (b *Bot) handleInteraction(ctx context.Context, i *discordgo.InteractionCre
 		slog.Error("acknowledging command", "command", cmd.name, "err", err)
 		return
 	}
-	args, file := slashArgs(data)
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	r := b.execute(cmd, &call{ctx: ctx, guildID: i.GuildID, userID: user.ID, args: args, file: file}, func() bool { return manager })
-	if _, err := b.dg.InteractionResponseEdit(i.Interaction, r.edit()); err != nil {
+	r := b.execute(cmd, &call{ctx: ctx, guildID: i.GuildID, channelID: i.ChannelID, userID: userID, args: args, file: file}, func() bool { return manager })
+	m, err := b.dg.InteractionResponseEdit(i.Interaction, r.edit())
+	if err != nil {
 		slog.Error("replying", "command", cmd.name, "err", err)
+	} else if r.sent != nil {
+		r.sent(m.ID)
 	}
 }
 
@@ -186,6 +198,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 	}
 	n := len(b.cfg.Prefix)
 	if len(m.Content) <= n || !strings.EqualFold(m.Content[:n], b.cfg.Prefix) { // phones capitalise the first letter
+		b.guess(m)
 		return
 	}
 	body := m.Content[n:]
@@ -202,8 +215,11 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 			Content: r.text, Embeds: r.embeds(), Files: r.files(), Components: r.components(),
 			AllowedMentions: noMentions(), Reference: m.SoftReference(),
 		}
-		if err := b.send(m.ChannelID, msg); err != nil {
+		id, err := b.send(m.ChannelID, msg)
+		if err != nil {
 			slog.Error("replying", "command", cmd.name, "err", err)
+		} else if r.sent != nil {
+			r.sent(id)
 		}
 	}
 	if cmd.secret && m.GuildID != "" {
@@ -230,7 +246,7 @@ func (b *Bot) handleMessage(ctx context.Context, m *discordgo.MessageCreate) {
 	_ = b.dg.ChannelTyping(m.ChannelID)
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	answer(b.execute(cmd, &call{ctx: ctx, guildID: m.GuildID, userID: m.Author.ID, args: args, file: file}, func() bool {
+	answer(b.execute(cmd, &call{ctx: ctx, guildID: m.GuildID, channelID: m.ChannelID, userID: m.Author.ID, args: args, file: file}, func() bool {
 		p, err := b.dg.UserChannelPermissions(m.Author.ID, m.ChannelID)
 		return err == nil && p&(discordgo.PermissionManageGuild|discordgo.PermissionAdministrator) != 0
 	}))
@@ -368,7 +384,23 @@ func (b *Bot) discordCheckChannel(guildID, channelID string) error {
 	return nil
 }
 
-func (b *Bot) discordSend(channelID string, m *discordgo.MessageSend) error {
-	_, err := b.dg.ChannelMessageSendComplex(channelID, m)
-	return err
+func (b *Bot) discordSend(channelID string, m *discordgo.MessageSend) (string, error) {
+	sent, err := b.dg.ChannelMessageSendComplex(channelID, m)
+	if err != nil {
+		return "", err
+	}
+	return sent.ID, nil
+}
+
+// edit replaces a message the bot sent earlier.
+func (b *Bot) edit(channelID, messageID string, r *reply) {
+	embeds, components := r.embeds(), r.components()
+	if components == nil {
+		components = []discordgo.MessageComponent{} // nil would leave the old buttons
+	}
+	_, err := b.dg.ChannelMessageEditComplex(&discordgo.MessageEdit{
+		Channel: channelID, ID: messageID, Content: &r.text, Embeds: &embeds, Components: &components, AllowedMentions: noMentions()})
+	if err != nil {
+		slog.Error("editing message", "err", err)
+	}
 }

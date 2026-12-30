@@ -63,11 +63,11 @@ func newWorld(t *testing.T) *world {
 		}
 		return nil
 	}
-	b.send = func(_ string, m *discordgo.MessageSend) error {
+	b.send = func(_ string, m *discordgo.MessageSend) (string, error) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		w.sent = append(w.sent, m)
-		return nil
+		return fmt.Sprint("sent", len(w.sent)), nil
 	}
 	b.dg, _ = discordgo.New("Bot x")
 	b.dg.Client = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -150,7 +150,7 @@ func (w *world) do(user, line string) *reply {
 	if err != nil {
 		return &reply{text: err.Error()}
 	}
-	return w.execute(cmd, &call{ctx: context.Background(), guildID: guild, userID: user, args: args}, func() bool { return user == "1" })
+	return w.execute(cmd, &call{ctx: context.Background(), guildID: guild, channelID: "7", userID: user, args: args}, func() bool { return user == "1" })
 }
 
 func (r *reply) all() string {

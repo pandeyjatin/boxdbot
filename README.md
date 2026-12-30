@@ -9,7 +9,7 @@ A Discord bot for Letterboxd members, in the spirit of .fmbot. Every command wor
 3. Create a free Postgres database at <https://supabase.com>. Under **Connect**, copy the **Session pooler** string (port 5432) and put your database password in it. If the password has symbols, percent-encode them, or reset it to letters and digits.
 4. `cp .env.example .env` and fill in `DISCORD_TOKEN`, `TMDB_KEY` and `DATABASE_URL`.
 5. Invite the bot, with your app's ID in place of `APP_ID`:
-   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=117760`
+   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=117824`
    To let it delete exports posted in public by mistake, also grant Manage Messages.
 6. `go run .`
 
@@ -42,6 +42,7 @@ Things to know:
 | `grid [recent\|top] [2-5]` | Widescreen film strip of stills |
 | `film <title>` | Film details and who in the server has seen it |
 | `director <name>` | Who in the server has seen a director's films, and which ones |
+| `jumble` | Guess a film from your library by its scrambled title; anyone in the channel can answer |
 | `watchlist [@user]` | Random pick from your watchlist, or one you share |
 | `leaderboard [films\|hours\|year]` | Server ranking |
 | `feed [all\|reviews\|off] #channel [@role]` | Post new logs and reviews (needs Manage Server) |

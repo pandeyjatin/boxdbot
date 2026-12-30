@@ -78,6 +78,10 @@ func (b *Bot) handleClick(ctx context.Context, i *discordgo.InteractionCreate) {
 	if i.Member != nil {
 		clicker = i.Member.User
 	}
+	if cmd.click != nil {
+		cmd.click(b, ctx, i, cmd, clicker.ID, args)
+		return
+	}
 	if !b.allow(clicker.ID) {
 		err := b.dg.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseChannelMessageWithSource,
@@ -95,7 +99,7 @@ func (b *Bot) handleClick(ctx context.Context, i *discordgo.InteractionCreate) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	r := b.run(cmd, &call{ctx: ctx, guildID: i.GuildID, userID: owner, args: args})
+	r := b.run(cmd, &call{ctx: ctx, guildID: i.GuildID, channelID: i.ChannelID, userID: owner, args: args})
 	if r.failed { // keep the message as it was
 		_, err = b.dg.FollowupMessageCreate(i.Interaction, false, &discordgo.WebhookParams{
 			Content: r.text, Flags: discordgo.MessageFlagsEphemeral, AllowedMentions: noMentions()})
