@@ -269,9 +269,9 @@ func (b *Bot) metaLoop(ctx context.Context) {
 	}
 	failures := map[int64]int{}
 	for {
-		films, err := b.store.FilmsWithoutMeta(ctx, 100)
+		films, err := b.store.FilmsToFetch(ctx, 100)
 		if err != nil && ctx.Err() == nil {
-			slog.Error("listing films without metadata", "err", err)
+			slog.Error("listing films to fetch", "err", err)
 		}
 		if len(films) == 0 {
 			select {
@@ -286,7 +286,7 @@ func (b *Bot) metaLoop(ctx context.Context) {
 			wg    sync.WaitGroup
 			mu    sync.Mutex
 			pause time.Duration
-			queue = make(chan store.Film)
+			queue = make(chan store.QueuedFilm)
 		)
 		for range metaWorkers {
 			wg.Go(func() {
@@ -332,13 +332,16 @@ func (b *Bot) metaLoop(ctx context.Context) {
 	}
 }
 
-func (b *Bot) fetchMeta(ctx context.Context, f store.Film) error {
+func (b *Bot) fetchMeta(ctx context.Context, f store.QueuedFilm) error {
 	var d *tmdb.Details
 	var err error
-	if f.TMDBID > 0 {
-		d, err = b.tmdb.Get(ctx, f.TMDBType, f.TMDBID)
-	} else {
+	switch {
+	case f.TMDBID == 0:
 		d, err = b.tmdb.Find(ctx, f.Title, f.Year)
+	case f.HasMeta && !f.Sure && f.Votes < tmdb.WellKnown:
+		d, err = b.rematch(ctx, f.Film)
+	default:
+		d, err = b.tmdb.Get(ctx, f.TMDBType, f.TMDBID)
 	}
 	if errors.Is(err, tmdb.ErrNotFound) {
 		d, err = nil, nil
@@ -349,7 +352,27 @@ func (b *Bot) fetchMeta(ctx context.Context, f store.Film) error {
 	if err := b.store.SaveMeta(ctx, f.ID, d); err != nil {
 		return err
 	}
-	b.libraries.clear() // any of them may hold this film
-	b.overlap.clear()
+	if !f.HasMeta || (d != nil && d.ID != f.TMDBID) { // new vote counts can wait until the caches expire
+		b.libraries.clear() // any of them may hold this film
+		b.overlap.clear()
+	}
 	return nil
+}
+
+// rematch fetches a little known film that was found by searching. If there is a
+// far better known one by now, the search had probably picked the wrong film.
+func (b *Bot) rematch(ctx context.Context, f store.Film) (*tmdb.Details, error) {
+	d, err := b.tmdb.Find(ctx, f.Title, f.Year)
+	if err != nil && !errors.Is(err, tmdb.ErrNotFound) {
+		return nil, err
+	}
+	switch {
+	case err != nil:
+	case d.ID == f.TMDBID && d.Type == f.TMDBType:
+		return d, nil
+	case tmdb.Eclipses(d.Votes, f.Votes):
+		slog.Info("film matched again", "film", f.Name(), "from", f.TMDBID, "to", d.ID)
+		return d, nil
+	}
+	return b.tmdb.Get(ctx, f.TMDBType, f.TMDBID)
 }

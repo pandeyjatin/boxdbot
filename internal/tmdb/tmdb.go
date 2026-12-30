@@ -99,6 +99,7 @@ type searchResult struct {
 	Name     string `json:"name"`
 	Released string `json:"release_date"`
 	Aired    string `json:"first_air_date"`
+	Votes    int    `json:"vote_count"`
 }
 
 func (s searchResult) title() string { return s.Title + s.Name }
@@ -112,7 +113,15 @@ func yearOf(date string) int {
 	return y
 }
 
-func (c *Client) search(ctx context.Context, kind, title string, year int) (int, error) {
+// WellKnown is the number of votes from which a film with the right title and
+// year is taken without looking for a better known one.
+const WellKnown = 500
+
+// Eclipses reports whether a film is so much better known than another of the
+// same title that it is the likelier one, even if its year is one off.
+func Eclipses(votes, other int) bool { return votes >= 10*(other+10) }
+
+func (c *Client) results(ctx context.Context, kind, title string, year int) ([]searchResult, error) {
 	q := url.Values{"query": {title}}
 	if year > 0 {
 		if kind == "movie" {
@@ -124,27 +133,65 @@ func (c *Client) search(ctx context.Context, kind, title string, year int) (int,
 	var out struct {
 		Results []searchResult `json:"results"`
 	}
-	if err := c.get(ctx, "/search/"+kind, q, &out); err != nil {
+	err := c.get(ctx, "/search/"+kind, q, &out)
+	return out.Results, err
+}
+
+func (c *Client) search(ctx context.Context, kind, title string, year int) (int, error) {
+	found, err := c.results(ctx, kind, title, year)
+	if err != nil {
 		return 0, err
 	}
-	if len(out.Results) == 0 {
+	if year > 0 {
+		// The best known film of that title from that year, and from a year before or
+		// after: Letterboxd goes by the first festival, TMDB often by the release.
+		var exact, near searchResult
+		look := func(rs []searchResult) {
+			for _, r := range rs {
+				if !strings.EqualFold(r.title(), title) {
+					continue
+				}
+				switch r.year() {
+				case year:
+					if exact.ID == 0 || r.Votes > exact.Votes {
+						exact = r
+					}
+				case year - 1, year + 1:
+					if near.ID == 0 || r.Votes > near.Votes {
+						near = r
+					}
+				}
+			}
+		}
+		look(found)
+		if exact.Votes < WellKnown {
+			all, err := c.results(ctx, kind, title, 0) // the other may not be listed under this year
+			if err != nil {
+				return 0, err
+			}
+			look(all)
+		}
+		if near.ID != 0 && Eclipses(near.Votes, exact.Votes) {
+			return near.ID, nil
+		}
+		if exact.ID != 0 {
+			return exact.ID, nil
+		}
+	}
+	if len(found) == 0 {
 		return 0, ErrNotFound
 	}
-	// Results come by relevance; prefer an exact title from the right year.
-	best, bestScore := out.Results[0].ID, -1
-	for _, r := range out.Results {
-		score := 0
+	for _, r := range found { // they come by relevance
 		if strings.EqualFold(r.title(), title) {
-			score += 2
-		}
-		if year > 0 && r.year() == year {
-			score++
-		}
-		if score > bestScore {
-			best, bestScore = r.ID, score
+			return r.ID, nil
 		}
 	}
-	return best, nil
+	for _, r := range found {
+		if year > 0 && r.year() == year {
+			return r.ID, nil
+		}
+	}
+	return found[0].ID, nil
 }
 
 // Find looks a film up by title and year, trying TV when no movie matches.

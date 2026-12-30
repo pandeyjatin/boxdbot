@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -117,7 +118,7 @@ func TestMetaAndSearch(t *testing.T) {
 	if !f.HasMeta || len(f.Genres) != 2 || f.Directors != nil {
 		t.Fatalf("meta: %+v", f)
 	}
-	todo, err := s.FilmsWithoutMeta(ctx, 10)
+	todo, err := s.FilmsToFetch(ctx, 10)
 	must(t, err)
 	if len(todo) != 2 {
 		t.Fatalf("queue: %+v", todo)
@@ -191,7 +192,7 @@ func TestOverlaps(t *testing.T) {
 	add("1", "dave", map[string]float64{"A": 5, "B": 3, "C": 0})
 	add("2", "sam", map[string]float64{"A": 4, "B": 3.5, "C": 2, "D": 1})
 	add("3", "kim", map[string]float64{"Z": 1})
-	films, err := s.FilmsWithoutMeta(ctx, 10)
+	films, err := s.FilmsToFetch(ctx, 10)
 	must(t, err)
 	for _, f := range films {
 		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Genres: []string{"Drama", "War"}, Directors: []string{"D"}}))
@@ -245,7 +246,7 @@ func TestJumbleFilm(t *testing.T) {
 		ex.Ratings = append(ex.Ratings, letterboxd.Rated{Film: letterboxd.Film{Title: title}, Rating: 4})
 	}
 	must(t, s.SaveExport(ctx, "dave", ex))
-	films, err := s.FilmsWithoutMeta(ctx, 10)
+	films, err := s.FilmsToFetch(ctx, 10)
 	must(t, err)
 	for _, f := range films {
 		if v := titles[f.Title]; v >= 0 {
@@ -295,7 +296,7 @@ func TestDirector(t *testing.T) {
 		must(t, s.Meet(ctx, "g", id))
 	}
 	by := map[string][]string{"Cleo": {"Agnès Varda"}, "Vagabond": {"Agnès Varda", "Co Director"}, "Life of Pi": {"Ang Lee"}, "Ashlee": {"Ashlee 100%"}, "Elsewhere": {"Not Here"}}
-	films, err := s.FilmsWithoutMeta(ctx, 10)
+	films, err := s.FilmsToFetch(ctx, 10)
 	must(t, err)
 	for _, f := range films {
 		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Directors: by[f.Title]}))
@@ -324,9 +325,9 @@ func TestMetaBackfill(t *testing.T) {
 	s, exec := storetest.OpenRaw(t)
 	must(t, s.Link(ctx, "1", "dave", "Dave"))
 	must(t, s.SaveExport(ctx, "dave", &letterboxd.Export{Watched: []letterboxd.Rated{{Film: letterboxd.Film{Title: "A"}}, {Film: letterboxd.Film{Title: "B"}}}}))
-	queue := func() []Film {
+	queue := func() []QueuedFilm {
 		t.Helper()
-		fs, err := s.FilmsWithoutMeta(ctx, 10)
+		fs, err := s.FilmsToFetch(ctx, 10)
 		must(t, err)
 		return fs
 	}
@@ -420,5 +421,71 @@ func TestOpenRejectsTransactionPooler(t *testing.T) {
 	}
 	if _, err := Open(ctx, "postgres://u:hunter2@bad host/x"); err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Vote counts grow, so metadata is fetched again: weekly for recent films, every
+// three months for others, including those TMDB didn't have.
+func TestMetaRefresh(t *testing.T) {
+	s, exec := storetest.OpenRaw(t)
+	must(t, s.Link(ctx, "1", "dave", "Dave"))
+	must(t, s.SaveExport(ctx, "dave", &letterboxd.Export{Watched: []letterboxd.Rated{
+		{Film: letterboxd.Film{Title: "Old", Year: 1995}}, {Film: letterboxd.Film{Title: "New", Year: time.Now().Year()}}, {Film: letterboxd.Film{Title: "Missing", Year: 1960}},
+	}}))
+	queue := func() string {
+		t.Helper()
+		fs, err := s.FilmsToFetch(ctx, 10)
+		must(t, err)
+		var names []string
+		for _, f := range fs {
+			names = append(names, f.Title)
+		}
+		sort.Strings(names)
+		return strings.Join(names, " ")
+	}
+	fs, err := s.FilmsToFetch(ctx, 10)
+	must(t, err)
+	for _, f := range fs {
+		if f.Sure {
+			t.Errorf("%s came from an export, which has no TMDB IDs", f.Title)
+		}
+		d := &tmdb.Details{ID: 1, Type: "movie"}
+		if f.Title == "Missing" {
+			d = nil
+		}
+		must(t, s.SaveMeta(ctx, f.ID, d))
+	}
+	for _, x := range []struct {
+		days int
+		want string
+	}{{0, ""}, {6, ""}, {8, "New"}, {89, "New"}, {91, "Missing New Old"}} {
+		exec(fmt.Sprintf(`UPDATE SCHEMA.films SET fetched_at = %d`, time.Now().AddDate(0, 0, -x.days).Unix()))
+		if got := queue(); got != x.want {
+			t.Errorf("after %d days: %q, want %q", x.days, got, x.want)
+		}
+	}
+	for _, f := range fs { // even if it fails, once is enough for now
+		must(t, s.SaveMeta(ctx, f.ID, nil))
+	}
+	if got := queue(); got != "" {
+		t.Errorf("still queued: %q", got)
+	}
+
+	// A feed has TMDB IDs. The same one again changes nothing but how sure it is.
+	e := entry("1", "Old", "", time.Now())
+	e.Year, e.TMDBID, e.TMDBType = 1995, 1, "movie"
+	_, err = s.SaveFeed(ctx, "dave", &letterboxd.Feed{Entries: []letterboxd.Entry{e}})
+	must(t, err)
+	if got := queue(); got != "" {
+		t.Errorf("queued for the ID it had: %q", got)
+	}
+	exec(`UPDATE SCHEMA.films SET fetched_at = 0`)
+	must(t, s.SaveExport(ctx, "dave", &letterboxd.Export{Watched: []letterboxd.Rated{{Film: letterboxd.Film{Title: "Old", Year: 1995}}}}))
+	fs, err = s.FilmsToFetch(ctx, 10)
+	must(t, err)
+	for _, f := range fs {
+		if f.Sure != (f.Title == "Old") {
+			t.Errorf("%s: sure %v", f.Title, f.Sure)
+		}
 	}
 }

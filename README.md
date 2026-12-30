@@ -8,10 +8,8 @@ A Discord bot for Letterboxd members, in the spirit of .fmbot. Every command wor
 2. Get a free TMDB key at <https://www.themoviedb.org/settings/api>. Without one the bot runs, but has no iceberg, runtimes, genres or pictures.
 3. Create a free Postgres database at <https://supabase.com>. Under **Connect**, copy the **Session pooler** string (port 5432) and put your database password in it. If the password has symbols, percent-encode them, or reset it to letters and digits.
 4. `cp .env.example .env` and fill in `DISCORD_TOKEN`, `TMDB_KEY` and `DATABASE_URL`.
-5. Invite the bot, with your app's ID in place of `APP_ID`:
-   `https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=117824`
-   To let it delete exports posted in public by mistake, also grant Manage Messages.
-6. `go run .`
+
+5. `go run .`
 
 With Docker: `docker build -t boxdbot . && docker run -d --env-file .env boxdbot`
 
@@ -79,6 +77,12 @@ Letterboxd blocks bots from profile, film list and diary pages, and its terms pr
 The terms are broad enough that they may cover automated RSS reading too, so ask Letterboxd before running this for a large audience.
 
 Requests to Letterboxd are at least 2 seconds apart, and stop for 30 minutes if it refuses one.
+
+## How the iceberg works
+
+A film's tier depends on how many people rated it on TMDB: 15,000 or more for the tip, then 6,000, 2,000, 600 and 120, and fewer at the bottom. Within a tier the member's best rated films come first. The limits are `TierFloors` in `internal/stats/stats.go`.
+
+Counts are fetched again every week for films from this year and last, and every 90 days for others. Exports have no TMDB IDs, so those films are found by title and year. If a film of the same title from a year earlier or later is far better known, the bot takes that one.
 
 ## How affinity works
 

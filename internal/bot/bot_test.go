@@ -180,7 +180,7 @@ func (w *world) expect(user, line string, wants ...string) *reply {
 }
 
 func (w *world) fillMeta() {
-	films, err := w.store.FilmsWithoutMeta(context.Background(), 100)
+	films, err := w.store.FilmsToFetch(context.Background(), 100)
 	if err != nil {
 		w.t.Fatal(err)
 	}

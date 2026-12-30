@@ -63,6 +63,10 @@ CREATE INDEX IF NOT EXISTS films_state ON films(state);
 -- metadata worker fetches those again, and they stay usable until it does.
 ALTER TABLE films ADD COLUMN IF NOT EXISTS countries TEXT;
 ALTER TABLE films ADD COLUMN IF NOT EXISTS backdrop TEXT;
+-- Whether tmdb_id came from Letterboxd, not from a search that may be wrong, and
+-- when the metadata was last fetched.
+ALTER TABLE films ADD COLUMN IF NOT EXISTS tmdb_sure BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE films ADD COLUMN IF NOT EXISTS fetched_at BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS library (
 	username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
 	film_id  BIGINT NOT NULL REFERENCES films(id),
@@ -461,14 +465,15 @@ func putFilms(ctx context.Context, tx *sql.Tx, films map[string]filmRow) (map[st
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `INSERT INTO films (key, title, year, tmdb_id, tmdb_type)
-		SELECT key, title, year, tmdb_id, tmdb_type
+	rows, err := tx.QueryContext(ctx, `INSERT INTO films (key, title, year, tmdb_id, tmdb_type, tmdb_sure)
+		SELECT key, title, year, tmdb_id, tmdb_type, tmdb_id > 0
 		FROM jsonb_to_recordset($1::jsonb) AS x(key TEXT, title TEXT, year INTEGER, tmdb_id INTEGER, tmdb_type TEXT)
 		ON CONFLICT (key) DO UPDATE SET
 			-- The feed's TMDB ID is authoritative, so redo metadata that came from a search.
 			state     = CASE WHEN excluded.tmdb_id > 0 AND (excluded.tmdb_id, excluded.tmdb_type) <> (films.tmdb_id, films.tmdb_type) THEN 0 ELSE films.state END,
 			tmdb_type = CASE WHEN excluded.tmdb_id > 0 THEN excluded.tmdb_type ELSE films.tmdb_type END,
-			tmdb_id   = CASE WHEN excluded.tmdb_id > 0 THEN excluded.tmdb_id ELSE films.tmdb_id END
+			tmdb_id   = CASE WHEN excluded.tmdb_id > 0 THEN excluded.tmdb_id ELSE films.tmdb_id END,
+			tmdb_sure = films.tmdb_sure OR excluded.tmdb_sure
 		RETURNING key, id`, string(j))
 	if err != nil {
 		return nil, err
@@ -1032,27 +1037,50 @@ func (s *Store) Leaderboard(ctx context.Context, guildID, since string) ([]Stand
 
 // ---- metadata queue ----
 
-func (s *Store) FilmsWithoutMeta(ctx context.Context, limit int) ([]Film, error) {
+// Metadata is fetched again after this long, mostly for the vote counts, which
+// grow fastest in a film's first year or two.
+const (
+	recentMetaAge = 7 * 24 * time.Hour
+	metaAge       = 90 * 24 * time.Hour
+)
+
+// QueuedFilm is one whose metadata is missing or old.
+type QueuedFilm struct {
+	Film
+	Sure bool // the TMDB ID came from Letterboxd, not from a search
+}
+
+// FilmsToFetch lists films to get metadata for, the most urgent first.
+func (s *Store) FilmsToFetch(ctx context.Context, limit int) ([]QueuedFilm, error) {
 	// Films from feeds are newest and most visible, so they go first. Films that
-	// only lack the later columns can wait.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+filmCols+` FROM films f
+	// have been fetched before can wait.
+	now := time.Now()
+	rows, err := s.db.QueryContext(ctx, `SELECT `+filmCols+`, f.tmdb_sure FROM films f
 		WHERE f.state = 0 OR (f.state = 1 AND f.countries IS NULL)
-		ORDER BY f.state, f.tmdb_id > 0 DESC, f.id LIMIT $1`, limit)
-	return collect(rows, err, scanFilm)
+			OR f.fetched_at < CASE WHEN f.year >= $2 THEN $3::bigint ELSE $4::bigint END
+		ORDER BY f.state, f.tmdb_id > 0 DESC, f.id LIMIT $1`,
+		limit, now.Year()-1, now.Add(-recentMetaAge).Unix(), now.Add(-metaAge).Unix())
+	return collect(rows, err, func(r *sql.Rows) (q QueuedFilm, err error) {
+		var x filmScan
+		err = r.Scan(append(x.dest(), &q.Sure)...)
+		q.Film = x.film()
+		return q, err
+	})
 }
 
 // SaveMeta stores TMDB details; nil marks the film as not found, or leaves it as
 // it is if it already had details.
 func (s *Store) SaveMeta(ctx context.Context, filmID int64, d *tmdb.Details) error {
+	now := time.Now().Unix()
 	if d == nil {
 		_, err := s.db.ExecContext(ctx, `UPDATE films SET state = CASE WHEN state = 1 THEN 1 ELSE 2 END,
-			countries = COALESCE(countries, ''), backdrop = COALESCE(backdrop, '') WHERE id = $1`, filmID)
+			countries = COALESCE(countries, ''), backdrop = COALESCE(backdrop, ''), fetched_at = $2 WHERE id = $1`, filmID, now)
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `UPDATE films SET state = 1, tmdb_id = $1, tmdb_type = $2, poster = $3, genres = $4,
-		directors = $5, actors = $6, overview = $7, runtime = $8, votes = $9, countries = $10, backdrop = $11 WHERE id = $12`,
+		directors = $5, actors = $6, overview = $7, runtime = $8, votes = $9, countries = $10, backdrop = $11, fetched_at = $12 WHERE id = $13`,
 		d.ID, d.Type, d.Poster, strings.Join(d.Genres, listSep), strings.Join(d.Directors, listSep),
-		strings.Join(d.Actors, listSep), d.Overview, d.Runtime, d.Votes, strings.Join(d.Countries, listSep), d.Backdrop, filmID)
+		strings.Join(d.Actors, listSep), d.Overview, d.Runtime, d.Votes, strings.Join(d.Countries, listSep), d.Backdrop, now, filmID)
 	return err
 }
 

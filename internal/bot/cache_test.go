@@ -203,7 +203,7 @@ func TestGridIsKept(t *testing.T) {
 	w := newWorld(t)
 	w.set("dave", item{1, "Heat", 5, "", time.Now()})
 	w.expect("1", "link dave", "Linked")
-	films, _ := w.store.FilmsWithoutMeta(context.Background(), 1)
+	films, _ := w.store.FilmsToFetch(context.Background(), 1)
 	if err := w.store.SaveMeta(context.Background(), films[0].ID, &tmdb.Details{ID: 5, Type: "movie", Backdrop: "/b.jpg", Poster: "/p.jpg"}); err != nil {
 		t.Fatal(err)
 	}
