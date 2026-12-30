@@ -59,6 +59,8 @@ func commands() []*command {
 			{name: "size", desc: "Frames per side, 2 to 5", kind: optInt, min: 2, max: 5}, who}, run: (*Bot).grid},
 		{name: "film", aliases: []string{"f", "movie", "whoknows", "wk"}, desc: "Look up a film and who here has seen it",
 			opts: []option{{name: "title", desc: "Film title, with a year if needed", kind: optText, required: true}}, run: (*Bot).film},
+		{name: "director", aliases: []string{"dir", "whoknowsdirector", "wkd"}, desc: "Show who here has seen a director's films, and which ones", guild: true,
+			opts: []option{{name: "name", desc: "Director's name, or part of it", kind: optText, required: true}}, run: (*Bot).director},
 		{name: "watchlist", aliases: []string{"wl", "pick"}, desc: "Pick a film from your watchlist, or one you share with someone", opts: []option{other}, run: (*Bot).watchlist},
 		{name: "leaderboard", aliases: []string{"lb"}, desc: "Rank this server's members", guild: true, opts: []option{
 			{name: "by", desc: "Defaults to films", kind: optChoice, choices: []string{"films", "hours", "year"}}}, run: (*Bot).leaderboard},
@@ -701,6 +703,46 @@ func (b *Bot) film(c *call) (*reply, error) {
 		value = strings.Join(lines, "\n")
 	}
 	em.Fields = append(em.Fields, &discordgo.MessageEmbedField{Name: "Seen by", Value: clip(value, 1024)})
+	return &reply{embed: em}, nil
+}
+
+func (b *Bot) director(c *call) (*reply, error) {
+	name, ok, err := b.store.DirectorInGuild(c.ctx, c.guildID, c.args["name"])
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, sorry("Nobody here has seen a film by “%s” that I know of. New films take a few minutes to get their details.", escape(clip(c.args["name"], 100)))
+	}
+	fans, films, err := b.store.DirectorFans(c.ctx, c.guildID, name)
+	if err != nil {
+		return nil, err
+	}
+	average := func(avg float64) string {
+		if avg == 0 {
+			return ""
+		}
+		return fmt.Sprintf(" · %.1f ★", avg)
+	}
+	var who, what []string
+	for i, f := range fans[:min(15, len(fans))] {
+		who = append(who, fmt.Sprintf("%d. <@%s> %s%s", i+1, f.DiscordID, plural(f.Films, "film"), average(f.Avg)))
+	}
+	if more := len(fans) - 15; more > 0 {
+		who = append(who, fmt.Sprintf("and %d more", more))
+	}
+	for _, f := range films[:min(8, len(films))] {
+		what = append(what, fmt.Sprintf("**%s** %s%s", escape(clip(f.Name(), 70)), plural(f.Watchers, "member"), average(f.Avg)))
+	}
+	em := &discordgo.MessageEmbed{Title: clip(name, 250),
+		Description: fmt.Sprintf("%s seen by %s here", plural(len(films), "film"), plural(len(fans), "member")),
+		Fields: []*discordgo.MessageEmbedField{
+			{Name: "Seen by", Value: clip(strings.Join(who, "\n"), 1024)},
+			{Name: "Most seen here", Value: clip(strings.Join(what, "\n"), 1024)},
+		}}
+	if p := tmdb.ImageURL(films[0].Poster, "w342"); p != "" {
+		em.Thumbnail = &discordgo.MessageEmbedThumbnail{URL: p}
+	}
 	return &reply{embed: em}, nil
 }
 

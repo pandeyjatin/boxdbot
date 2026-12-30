@@ -235,6 +235,46 @@ func TestOverlaps(t *testing.T) {
 	}
 }
 
+func TestDirector(t *testing.T) {
+	s := open(t)
+	add := func(id string, films ...string) {
+		must(t, s.Link(ctx, id, "user"+id, id))
+		ex := &letterboxd.Export{}
+		for _, title := range films {
+			ex.Ratings = append(ex.Ratings, letterboxd.Rated{Film: letterboxd.Film{Title: title}, Rating: 4})
+		}
+		must(t, s.SaveExport(ctx, "user"+id, ex))
+	}
+	add("1", "Cleo", "Vagabond", "Life of Pi")
+	add("2", "Cleo", "Ashlee")
+	add("3", "Elsewhere")
+	for _, id := range []string{"1", "2"} {
+		must(t, s.Meet(ctx, "g", id))
+	}
+	by := map[string][]string{"Cleo": {"Agnès Varda"}, "Vagabond": {"Agnès Varda", "Co Director"}, "Life of Pi": {"Ang Lee"}, "Ashlee": {"Ashlee 100%"}, "Elsewhere": {"Not Here"}}
+	films, err := s.FilmsWithoutMeta(ctx, 10)
+	must(t, err)
+	for _, f := range films {
+		must(t, s.SaveMeta(ctx, f.ID, &tmdb.Details{ID: 1, Directors: by[f.Title]}))
+	}
+	for q, want := range map[string]string{"agnes varda": "Agnès Varda", "VARDA": "Agnès Varda", " varda ": "Agnès Varda", "lee": "Ang Lee",
+		"ashl": "Ashlee 100%", "0%": "Ashlee 100%", "not here": "", "%": "Ashlee 100%", "_": ""} {
+		got, ok, err := s.DirectorInGuild(ctx, "g", q)
+		must(t, err)
+		if got != want || ok != (want != "") {
+			t.Errorf("%q: got %q", q, got)
+		}
+	}
+	fans, seen, err := s.DirectorFans(ctx, "g", "Agnès Varda")
+	must(t, err)
+	if len(fans) != 2 || fans[0] != (DirectorFan{"1", 2, 4}) || fans[1] != (DirectorFan{"2", 1, 4}) {
+		t.Errorf("fans: %+v", fans)
+	}
+	if len(seen) != 2 || seen[0].Title != "Cleo" || seen[0].Watchers != 2 {
+		t.Errorf("films: %+v", seen)
+	}
+}
+
 // Films saved before countries and stills were kept are fetched again, and stay
 // usable meanwhile and if TMDB has since dropped them.
 func TestMetaBackfill(t *testing.T) {

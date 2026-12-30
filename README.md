@@ -41,6 +41,7 @@ Things to know:
 | `receipt [week\|month\|year\|all]` | A receipt of watched films |
 | `grid [recent\|top] [2-5]` | Widescreen film strip of stills |
 | `film <title>` | Film details and who in the server has seen it |
+| `director <name>` | Who in the server has seen a director's films, and which ones |
 | `watchlist [@user]` | Random pick from your watchlist, or one you share |
 | `leaderboard [films\|hours\|year]` | Server ranking |
 | `feed [all\|reviews\|off] #channel [@role]` | Post new logs and reviews (needs Manage Server) |

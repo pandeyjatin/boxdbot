@@ -798,6 +798,60 @@ func (s *Store) WatchersInGuild(ctx context.Context, guildID string, filmID int6
 	})
 }
 
+// plain is SQL that strips accents and case, so "agnes varda" finds Agnès Varda.
+func plain(expr string) string {
+	return `lower(regexp_replace(normalize(` + expr + `, NFD), '[\u0300-\u036f]', '', 'g'))`
+}
+
+// DirectorInGuild finds a director by name among the films a server's members
+// have seen, preferring the full name, then whole words, then the most watched.
+func (s *Store) DirectorInGuild(ctx context.Context, guildID, name string) (string, bool, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH d AS (
+			SELECT x.name, `+plain("x.name")+` AS p, `+plain("$2::text")+` AS q, COUNT(*) AS n
+			FROM guild_users g JOIN users u USING (discord_id) JOIN library l USING (username) JOIN films f ON f.id = l.film_id
+			CROSS JOIN LATERAL unnest(string_to_array(f.directors, $3)) x(name)
+			WHERE g.guild_id = $1 GROUP BY x.name
+		)
+		SELECT name FROM d WHERE strpos(p, q) > 0
+		ORDER BY p = q DESC, strpos(' ' || p || ' ', ' ' || q || ' ') > 0 DESC, n DESC, name LIMIT 1`, guildID, strings.TrimSpace(name), listSep)
+	names, err := collect(rows, err, scanString)
+	if err != nil || len(names) == 0 {
+		return "", false, err
+	}
+	return names[0], true, nil
+}
+
+type DirectorFan struct {
+	DiscordID string
+	Films     int
+	Avg       float64 // of the films they rated, 0 if none
+}
+
+type DirectorFilm struct {
+	Film
+	Watchers int
+	Avg      float64
+}
+
+// DirectorFans lists who in a server has seen a director's films, and which films.
+func (s *Store) DirectorFans(ctx context.Context, guildID, director string) ([]DirectorFan, []DirectorFilm, error) {
+	const from = ` COUNT(*), COALESCE(AVG(l.rating) FILTER (WHERE l.rating > 0), 0)
+		FROM guild_users g JOIN users u USING (discord_id) JOIN library l USING (username) JOIN films f ON f.id = l.film_id
+		WHERE g.guild_id = $1 AND $2 = ANY(string_to_array(f.directors, $3)) `
+	rows, err := s.db.QueryContext(ctx, `SELECT u.discord_id,`+from+`GROUP BY u.discord_id ORDER BY 2 DESC, 3 DESC, 1`, guildID, director, listSep)
+	fans, err := collect(rows, err, func(r *sql.Rows) (x DirectorFan, err error) {
+		return x, r.Scan(&x.DiscordID, &x.Films, &x.Avg)
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT f.title, f.year, f.poster,`+from+`GROUP BY f.id ORDER BY 4 DESC, 5 DESC, f.title`, guildID, director, listSep)
+	films, err := collect(rows, err, func(r *sql.Rows) (x DirectorFilm, err error) {
+		return x, r.Scan(&x.Title, &x.Year, &x.Poster, &x.Watchers, &x.Avg)
+	})
+	return fans, films, err
+}
+
 // Common is what two members have in common in one kind of thing, such as directors.
 type Common struct {
 	Items  int     // how many this member has

@@ -223,6 +223,8 @@ func TestCommands(t *testing.T) {
 	w.expect("1", "film heat", "<@1> ★★★★★", "<@2> ★★★★½", "average 4.8", "Directed by Director D")
 	w.expect("1", "film unseen thing 1999", "Found Film (1999)", "Nobody here")
 	w.expect("1", "film Nothing", "couldn't find")
+	w.expect("1", "director director d", "2 films seen by 2 members", "1. <@1> 2 films · 4.5 ★", "2. <@2> 2 films · 2.8 ★", "**Heat (2001)** 2 members · 4.8 ★")
+	w.expect("1", "director somebody else", "Nobody here has seen")
 	w.expect("1", "leaderboard", "1. <@1> 2 films")
 	w.expect("1", "leaderboard hours", "3 hours")
 	w.expect("1", "leaderboard year", "this year")
