@@ -66,6 +66,10 @@ The front page at `/` has a button that adds the bot to a server, with a collage
 
 The bot serves its terms of service at `/terms` and its privacy policy at `/privacy`, on Render `https://<your-service>.onrender.com/terms` and `/privacy`. Put both links in the Discord Developer Portal under **General Information**. To change the text, edit `terms.md` and `privacy.md` in `internal/legal` and deploy. Elsewhere than on Render, set `PORT` as for the dashboard.
 
+## Profile
+
+The bot's status shows a film it is "watching", a new one every three hours, and its profile banner changes to a still from that film, or its poster if there is no still. This replaces any banner set in the Discord Developer Portal, and needs `TMDB_KEY`; without one the banner is left alone. The films are listed in `internal/bot/presence.go`.
+
 ## Where the data comes from
 
 Letterboxd blocks bots from profile, film list and diary pages, and its terms prohibit scraping. The bot uses:

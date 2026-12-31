@@ -94,6 +94,14 @@ func Filmstrip(frames []Frame, perRow int) ([]byte, error) {
 	return encodeJPEG(dc)
 }
 
+// Banner crops a picture to the shape of a Discord profile banner.
+func Banner(pic image.Image) ([]byte, error) {
+	dc := gg.NewContext(1360, 480) // twice the size Discord recommends
+	canvas := dc.Image().(*image.RGBA)
+	cover(canvas, canvas.Bounds(), pic, 0.35)
+	return encodeJPEG(dc)
+}
+
 // cover fills box with as much of src as fits its shape. Focus says which part to
 // keep when the top and bottom are cut: 0 is the top, 1 the bottom.
 func cover(dst *image.RGBA, box image.Rectangle, src image.Image, focus float64) {

@@ -2,22 +2,31 @@ package bot
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"time"
+
+	"boxdbot/internal/render"
 
 	"github.com/bwmarrin/discordgo"
 )
 
 const presenceEvery = 3 * time.Hour
 
-// presence is what the bot shows on its profile. It follows from the time alone, so
-// a restart does not change it, and every film has its turn before one comes again.
-// Discord shows only one activity for a bot, and lets it set no more than this.
-func presence(now time.Time) discordgo.UpdateStatusData {
+// showing is the film on the bot's profile. It follows from the time alone, so a
+// restart does not change it, and every film has its turn before one comes again.
+func showing(now time.Time) artFilm {
 	slot, n := uint64(now.Unix()/int64(presenceEvery/time.Second)), uint64(len(arthouse))
-	f := arthouse[rand.New(rand.NewPCG(slot/n, 1)).Perm(len(arthouse))[slot%n]]
+	return arthouse[rand.New(rand.NewPCG(slot/n, 1)).Perm(len(arthouse))[slot%n]]
+}
+
+// presence is the bot's status. Discord shows only one activity for a bot, and lets
+// it set no more than this.
+func presence(now time.Time) discordgo.UpdateStatusData {
+	f := showing(now)
 	return discordgo.UpdateStatusData{
 		Status: string(discordgo.StatusOnline),
 		Activities: []*discordgo.Activity{{
@@ -32,20 +41,66 @@ func (b *Bot) showPresence() {
 	}
 }
 
-func (b *Bot) presenceLoop(ctx context.Context) {
-	for sleep(ctx, time.Until(time.Now().Truncate(presenceEvery).Add(presenceEvery+time.Second))) {
-		b.showPresence()
+// setBanner puts a picture from the film behind the bot's avatar. If that fails the
+// old banner stays.
+func (b *Bot) setBanner(ctx context.Context, f artFilm) error {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	d, err := b.tmdb.Find(ctx, f.title, f.year)
+	if err != nil {
+		return err
+	}
+	if d.Year < f.year-1 || d.Year > f.year+1 { // festival and release can be a year apart
+		return fmt.Errorf("TMDB has only %q from %d", d.Title, d.Year)
+	}
+	img, err := b.draw(ctx, func() ([]byte, error) {
+		pic := b.fetchImage(ctx, d.Backdrop, "w1280")
+		if pic == nil {
+			pic = b.fetchImage(ctx, d.Poster, "w780")
+		}
+		if pic == nil {
+			return nil, errors.New("no picture")
+		}
+		return render.Banner(pic)
+	})
+	if err != nil {
+		return err
+	}
+	// Discord may ask for a long wait here, by when another film could be showing.
+	_, err = b.dg.UserUpdate("", "", "data:image/jpeg;base64,"+base64.StdEncoding.EncodeToString(img),
+		discordgo.WithContext(ctx), discordgo.WithRetryOnRatelimit(false))
+	return err
+}
+
+func (b *Bot) showBanner(ctx context.Context) {
+	if !b.tmdb.Enabled() {
+		return
+	}
+	f := showing(time.Now())
+	if err := b.setBanner(ctx, f); err != nil {
+		slog.Warn("setting banner", "film", f.title, "err", err)
 	}
 }
 
-// Discord allows 128 characters for the title, and for the rest together.
+// presenceLoop changes the film. The banner outlasts a lost connection, so unlike
+// the status it is not set on reconnecting, which would use up Discord's limit.
+func (b *Bot) presenceLoop(ctx context.Context) {
+	b.showBanner(ctx)
+	for sleep(ctx, time.Until(time.Now().Truncate(presenceEvery).Add(presenceEvery+time.Second))) {
+		b.showPresence()
+		b.showBanner(ctx)
+	}
+}
 
-var arthouse = []struct {
+type artFilm struct {
 	title    string
 	year     int
 	director string
 	synopsis string
-}{
+}
+
+// Discord allows 128 characters for the title, and for the rest together.
+var arthouse = []artFilm{
 	{"Stalker", 1979, "Andrei Tarkovsky", "A guide leads two men into the Zone, where a room grants wishes."},
 	{"Mirror", 1975, "Andrei Tarkovsky", "A dying poet drifts through memories of childhood and war."},
 	{"Andrei Rublev", 1966, "Andrei Tarkovsky", "An icon painter keeps, and loses, his faith in a brutal Russia."},

@@ -73,3 +73,13 @@ func TestFilmstrip(t *testing.T) {
 	b, err := Filmstrip(frames, 3) // last strip has empty frames
 	check(t, "strip-short.jpg", b, err)
 }
+
+func TestBanner(t *testing.T) {
+	for name, size := range map[string]image.Rectangle{"still": image.Rect(0, 0, 1280, 720), "poster": image.Rect(0, 0, 780, 1170)} {
+		b, err := Banner(image.NewRGBA(size))
+		check(t, "banner-"+name+".jpg", b, err)
+		if c, _, _ := image.DecodeConfig(bytes.NewReader(b)); c.Width != 1360 || c.Height != 480 {
+			t.Errorf("%s: %dx%d", name, c.Width, c.Height)
+		}
+	}
+}
